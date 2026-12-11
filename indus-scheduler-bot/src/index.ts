@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createBotService, type BotDeps } from '@indus/bot-core';
 import { backoffMs, canStart, dueJobs, followingRun, reconcile, type SchedJob } from './engine';
+import { schedulerPage } from './page';
 
 type BotTarget = { botId: string; baseUrl: string };
 
@@ -29,7 +30,7 @@ const svc = createBotService({
       res.json({ ok: true });
     });
   },
-  page: () => page(),
+  page: () => schedulerPage(),
 });
 
 ensureTables(svc.db);
@@ -233,47 +234,6 @@ function guard(req: { get(name: string): string | undefined }, res: { status(cod
     return;
   }
   next();
-}
-
-function page(): string {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scheduler · INDUS</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin:0; background:#14120f; color:#f3ecdf; font:15px/1.45 "Avenir Next", "Segoe UI", sans-serif; }
-  header, main { padding: 22px; }
-  h1 { font-family: Georgia, serif; font-weight: 500; margin: 0 0 8px; }
-  .row { display:flex; gap:8px; align-items:center; }
-  button { background:#e0b15c; color:#221a0c; border:0; border-radius:999px; padding:8px 14px; }
-  .lane { display:grid; gap:8px; margin-top:16px; }
-  .job { display:grid; grid-template-columns: 140px 1fr auto; gap:10px; padding:10px 12px; border:1px solid #3a342c; border-radius:12px; background:#1d1a16; }
-  .when { color:#d7c4a3; font-variant-numeric: tabular-nums; }
-  @media (max-width:700px) { .job { grid-template-columns: 1fr; } }
-</style></head>
-<body>
-<header><div class="row"><div><p style="letter-spacing:.14em;color:#e0b15c;font-size:12px">INDUS · TIME</p><h1>Scheduler</h1></div></div>
-<div class="row"><button id="pause" type="button">Pause all</button><span id="state"></span></div></header>
-<main><div class="lane" id="lane"></div></main>
-<script>
-  function headers(){const h={'content-type':'application/json'}; if(window.__INDUS_CSRF__) h['x-csrf-token']=window.__INDUS_CSRF__; return h;}
-  async function load(){
-    const res = await fetch('api/board', {headers: headers()});
-    const data = await res.json();
-    document.getElementById('state').textContent = data.paused ? 'Paused. Nothing will start.' : 'Running.';
-    document.getElementById('pause').textContent = data.paused ? 'Resume' : 'Pause all';
-    document.getElementById('pause').dataset.paused = data.paused ? '1' : '0';
-    const jobs = (data.jobs||[]).filter(j=>j.status!=='disabled').sort((a,b)=>String(a.nextRun||'').localeCompare(String(b.nextRun||'')));
-    document.getElementById('lane').innerHTML = jobs.map(j => '<div class="job"><div class="when">'+(j.nextRun?new Date(j.nextRun).toLocaleString():j.status)+'</div><div><b>'+j.botId+'</b> · '+j.task+'<div style="color:#b7ab9a">'+j.groupName+' · '+j.kind+(j.cron?' · '+j.cron:'')+'</div></div><div>'+j.status+'</div></div>').join('') || '<p>No jobs registered yet. Bots check in every few seconds.</p>';
-  }
-  document.getElementById('pause').onclick = async (event) => {
-    const paused = event.target.dataset.paused === '1';
-    await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() });
-    await load();
-  };
-  load(); setInterval(load, 4000);
-</script>
-</body></html>`;
 }
 
 setInterval(() => {
