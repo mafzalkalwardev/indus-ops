@@ -19,7 +19,7 @@ createBotService({
     { key: 'draft', task: 'draft', cron: '0 9 * * 1,3,5', group: 'llm' },
   ],
   autoTask: 'draft',
-  extraHtml: '<article><h2>Media</h2><p class="sub">Rendered reels show up after a render job. Download stays on this machine until you approve a post that uses one.</p><div id="media"></div></article>',
+  extraHtml: '<article><h2>Media</h2><p class="sub">Rendered reels show up after a render job, with the time they finished. The file stays on this machine. Posting still needs approval.</p><div id="media"></div></article>',
   runTask: run,
   resolveApproval: resolve,
 }).start().catch((error) => { console.error(error); process.exit(1); });

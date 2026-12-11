@@ -12,6 +12,7 @@ createBotService({
   fields: [{ key: 'docs', label: 'llms.txt or docs URLs', type: 'lines' }],
   desired: [{ key: 'refresh-docs', task: 'refresh-docs', cron: '0 */12 * * *', group: 'default' }],
   autoTask: 'refresh-docs',
+  extraHtml: '<article><h2>Public widget</h2><p class="sub">This page is the admin view. The chat widget on product sites is separate. Escalations become inquiry drafts and wait for approval. Nothing here is sent, posted, or deployed until you approve it.</p></article>',
   publicRoutes: (app, deps) => {
     app.get('/widget.js', (_req, res) => {
       res.type('application/javascript').send(widget());
