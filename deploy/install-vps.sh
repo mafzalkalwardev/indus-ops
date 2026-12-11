@@ -24,7 +24,7 @@ if ! command -v ollama >/dev/null; then
   curl -fsSL https://ollama.com/install.sh | sh
 fi
 systemctl enable --now ollama || true
-ollama pull "${MODEL}"
+ollama pull "${MODEL}" || echo "Ollama model was not downloaded. Continuing."
 
 arch="$(uname -m)"
 case "${arch}" in
