@@ -124,3 +124,13 @@ describe('bot service', () => {
     expect(sent).toEqual(['Thanks, we can scope this.']);
   });
 });
+
+import { renderBotPage } from '../src/ui';
+
+it('renders the shared bot page with animations and the approval notice', () => {
+  const html = renderBotPage({ id: 'seo', name: 'SEO', description: 'd', accent: '#7ee0ff', fields: [], settings: {}, secretsSet: {} });
+  expect(html).toContain('Nothing here is sent, posted, or deployed until you approve it');
+  expect(html).toContain('prefers-reduced-motion');
+  expect(html).toContain("fetch(path");
+  expect(html).not.toContain("fetch('/");
+});
