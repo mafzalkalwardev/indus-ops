@@ -237,41 +237,72 @@ function guard(req: { get(name: string): string | undefined }, res: { status(cod
 
 function page(): string {
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <title>Scheduler · INDUS</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin:0; background:#14120f; color:#f3ecdf; font:15px/1.45 "Avenir Next", "Segoe UI", sans-serif; }
-  header, main { padding: 22px; }
-  h1 { font-family: Georgia, serif; font-weight: 500; margin: 0 0 8px; }
-  .row { display:flex; gap:8px; align-items:center; }
-  button { background:#e0b15c; color:#221a0c; border:0; border-radius:999px; padding:8px 14px; }
-  .lane { display:grid; gap:8px; margin-top:16px; }
-  .job { display:grid; grid-template-columns: 140px 1fr auto; gap:10px; padding:10px 12px; border:1px solid #3a342c; border-radius:12px; background:#1d1a16; }
-  .when { color:#d7c4a3; font-variant-numeric: tabular-nums; }
-  @media (max-width:700px) { .job { grid-template-columns: 1fr; } }
+  :root { color-scheme: dark; --brass:#e0b15c; --ink:#f3ecdf; --muted:#b7ab9a; --line:#3a342c; --ok:#8fbf98; --bad:#e07a6a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(900px 320px at 0 -10%, rgba(224,177,92,.2), transparent 55%), #14120f; color:var(--ink); font:15px/1.45 "Avenir Next", "Segoe UI", sans-serif; min-height:100vh; }
+  header { position:relative; display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; padding:28px 22px 20px; border-bottom:1px solid var(--line); overflow:hidden; }
+  header::after { content:""; position:absolute; left:0; bottom:0; width:100%; height:2px; background:linear-gradient(90deg, transparent, var(--brass), transparent) no-repeat; background-size:40% 100%; animation:sweep 2.4s linear infinite; }
+  @keyframes sweep { from { background-position:-40% 0; } to { background-position:140% 0; } }
+  body.paused header::after { animation:none; background:var(--brass); opacity:.5; background-size:100% 100%; }
+  main { padding:18px 22px 48px; }
+  .mark { letter-spacing:.16em; color:var(--brass); font-size:12px; margin:0; animation:fade .8s both; }
+  h1 { font-family:Georgia, serif; font-weight:500; font-size:36px; margin:2px 0 0; letter-spacing:-.03em; animation:rise .7s both; }
+  .row { display:flex; gap:12px; align-items:center; }
+  .state { display:inline-flex; align-items:center; gap:8px; color:var(--muted); }
+  .state i { width:9px; height:9px; border-radius:50%; background:var(--ok); animation:beat 1.6s infinite; }
+  body.paused .state i { background:var(--brass); animation:none; }
+  @keyframes beat { 0% { box-shadow:0 0 0 0 rgba(143,191,152,.7); } 100% { box-shadow:0 0 0 9px transparent; } }
+  button { background:var(--brass); color:#221a0c; font:inherit; font-weight:600; border:0; border-radius:999px; padding:9px 18px; cursor:pointer; transition:transform .15s, filter .15s; }
+  button:hover:not(:disabled) { filter:brightness(1.1); transform:translateY(-1px); }
+  button:active:not(:disabled) { transform:scale(.97); }
+  button:disabled { opacity:.6; cursor:progress; }
+  button:focus-visible { outline:2px solid var(--brass); outline-offset:2px; }
+  .lane { display:grid; gap:10px; }
+  .job { display:grid; grid-template-columns:170px 1fr auto; gap:12px; align-items:center; padding:12px 14px; border:1px solid var(--line); border-radius:14px; background:rgba(29,26,22,.92); animation:rise .55s cubic-bezier(.2,.7,.2,1) both; animation-delay:calc(var(--i, 0) * 45ms); transition:border-color .25s, transform .25s; }
+  .job:hover { border-color:var(--brass); transform:translateY(-2px); }
+  .when { color:#d7c4a3; font-variant-numeric:tabular-nums; }
+  .job small { display:block; color:var(--muted); }
+  .chip { border:1px solid var(--line); border-radius:999px; padding:2px 10px; font-size:12px; }
+  .chip.running { color:var(--brass); border-color:var(--brass); animation:pulse 1.4s infinite; }
+  .chip.error { color:var(--bad); border-color:var(--bad); }
+  @keyframes pulse { 50% { box-shadow:0 0 0 6px rgba(224,177,92,.12); } }
+  @keyframes rise { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
+  @keyframes fade { from { opacity:0; } to { opacity:1; } }
+  .empty { color:var(--muted); }
+  @media (max-width:700px) { .job { grid-template-columns:1fr; } header, main { padding-left:14px; padding-right:14px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
 </style></head>
 <body>
-<header><div class="row"><div><p style="letter-spacing:.14em;color:#e0b15c;font-size:12px">INDUS · TIME</p><h1>Scheduler</h1></div></div>
-<div class="row"><button id="pause" type="button">Pause all</button><span id="state"></span></div></header>
-<main><div class="lane" id="lane"></div></main>
+<header><div><p class="mark">INDUS · TIME</p><h1>Scheduler</h1></div>
+<div class="row"><span class="state"><i></i><span id="state">Loading…</span></span><button id="pause" type="button">Pause all</button></div></header>
+<main><div class="lane" id="lane"><p class="empty">Loading the board…</p></div></main>
 <script>
   function headers(){const h={'content-type':'application/json'}; if(window.__INDUS_CSRF__) h['x-csrf-token']=window.__INDUS_CSRF__; return h;}
+  function esc(v){return String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+  let last = '';
   async function load(){
-    const res = await fetch('api/board', {headers: headers()});
-    const data = await res.json();
-    document.getElementById('state').textContent = data.paused ? 'Paused. Nothing will start.' : 'Running.';
-    document.getElementById('pause').textContent = data.paused ? 'Resume' : 'Pause all';
-    document.getElementById('pause').dataset.paused = data.paused ? '1' : '0';
-    const jobs = (data.jobs||[]).filter(j=>j.status!=='disabled').sort((a,b)=>String(a.nextRun||'').localeCompare(String(b.nextRun||'')));
-    document.getElementById('lane').innerHTML = jobs.map(j => '<div class="job"><div class="when">'+(j.nextRun?new Date(j.nextRun).toLocaleString():j.status)+'</div><div><b>'+j.botId+'</b> · '+j.task+'<div style="color:#b7ab9a">'+j.groupName+' · '+j.kind+(j.cron?' · '+j.cron:'')+'</div></div><div>'+j.status+'</div></div>').join('') || '<p>No jobs registered yet. Bots check in every few seconds.</p>';
+    try {
+      const res = await fetch('api/board', {headers: headers()});
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      document.body.classList.toggle('paused', !!data.paused);
+      document.getElementById('state').textContent = data.paused ? 'Paused. Nothing will start.' : 'Running.';
+      document.getElementById('pause').textContent = data.paused ? 'Resume' : 'Pause all';
+      document.getElementById('pause').dataset.paused = data.paused ? '1' : '0';
+      const jobs = (data.jobs||[]).filter(j=>j.status!=='disabled').sort((a,b)=>String(a.nextRun||'~').localeCompare(String(b.nextRun||'~')));
+      const html = jobs.map((j, i) => '<div class="job" style="--i:'+Math.min(i, 20)+'"><div class="when">'+esc(j.nextRun?new Date(j.nextRun).toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}):j.status)+'</div><div><b>'+esc(j.botId)+'</b> · '+esc(j.task)+'<small>'+esc(j.groupName)+' · '+esc(j.kind)+(j.cron?' · '+esc(j.cron):'')+'</small></div><span class="chip '+esc(j.status)+'">'+esc(j.status)+'</span></div>').join('') || '<p class="empty">No jobs registered yet. Bots check in every few seconds.</p>';
+      if (html !== last) { document.getElementById('lane').innerHTML = html; last = html; }
+    } catch (error) { document.getElementById('state').textContent = error.message; }
   }
   document.getElementById('pause').onclick = async (event) => {
-    const paused = event.target.dataset.paused === '1';
-    await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() });
-    await load();
+    const button = event.target; button.disabled = true;
+    const paused = button.dataset.paused === '1';
+    try { await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() }); await load(); } finally { button.disabled = false; }
   };
-  load(); setInterval(load, 4000);
+  load(); setInterval(() => { if (!document.hidden) load(); }, 4000);
 </script>
 </body></html>`;
 }
