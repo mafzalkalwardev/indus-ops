@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express, { type Express, type Request, type Response } from 'express';
 import Database from 'better-sqlite3';
@@ -8,6 +9,7 @@ import { bearer } from './http';
 import { completeLlm, llmHealth, withLlmLock } from './llm';
 import type { FieldSpec } from './protocol';
 import { catalogFor } from './catalog';
+import { contextBudget, fitContext, kvCacheMode, llamaCppBody, selectBackend, threadBudget } from './inference';
 import { chooseModel, parseInstalled } from './models';
 import { deliverOutbox, saveOutbox } from './outbox';
 import { renderBotPage } from './ui';
@@ -278,10 +280,30 @@ export function createBotService(opts: BotOptions) {
           } catch { /* discovery stays empty and the light model is used */ }
           model = chooseModel(env, installed, 'plan').model;
         }
-        return completeLlm({ ...config, model }, [
+        const backend = selectBackend(env);
+        const threads = env.INDUS_INFERENCE_THREADS ? threadBudget(os.cpus().length, env) : undefined;
+        const ctxTokens = env.INDUS_CONTEXT_TOKENS ? contextBudget(null, env) : undefined;
+        const fitted = fitContext([
           { role: 'system', content: system },
           { role: 'user', content: user },
-        ]);
+        ], (ctxTokens || 8192) * 4);
+        if (backend.backend === 'llama.cpp' && env.LLAMA_CPP_URL) {
+          try {
+            const started = Date.now();
+            const response = await fetchImpl(env.LLAMA_CPP_URL, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(llamaCppBody(fitted.messages, model, kvCacheMode('llama.cpp', env), threads || threadBudget(os.cpus().length, env))),
+              signal: AbortSignal.timeout(config.timeoutMs),
+            });
+            if (!response.ok) throw new Error(`llama.cpp returned ${response.status}.`);
+            const data = await response.json() as { choices?: { message?: { content?: string } }[] };
+            const text = data.choices?.[0]?.message?.content?.trim();
+            if (!text) throw new Error('llama.cpp returned an empty reply.');
+            return { text, model, durationMs: Date.now() - started };
+          } catch { /* Ollama remains the fallback. */ }
+        }
+        return completeLlm({ ...config, model }, fitted.messages, { numThread: threads, numCtx: ctxTokens });
       }),
       recall: async (query) => {
         if (!env.HUB_URL || !env.INDUS_BOT_TOKEN) return [];

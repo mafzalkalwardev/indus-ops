@@ -22,6 +22,7 @@ Working tree at the start of this branch was clean. All 21 workspace test suites
 - Shared memory in the hub sqlite file: kinds, source, project isolation, owner-only sensitivity, and expiry for observations and conversations. `indus-ops/test/memory.test.ts`.
 - Commander asks the hub for a mission instead of inventing tasks, and it recalls notes before planning. Inquiries recall notes before a draft. The model still cannot order publish, send, deploy, or apply-fix.
 - Model router: light model stays `qwen2.5:3b`. A configured 7B plan model is not used unless `INDUS_ALLOW_LARGE_MODEL=1`. Paid or remote fallback names are rejected. `indus-bot-core/test/models.test.ts`. One shared inference lock remains. Calls already time out through `AbortSignal.timeout`.
+- Inference manager: Ollama stays the backend unless `LLAMA_CPP_URL` is set. Hardware text is read for ARM64, NEON, RAM pressure, and disk. Thread count and concurrency are configurable, and tight memory forces one request. A residency budget refuses a model that cannot fit, and unloads older residents first. Context is clipped to a budget. KV-cache quantization is sent only to llama.cpp. A semantic cache is tenant-scoped, expires, and can be invalidated. LFM2.5-24B-A2B is described as a 24B MoE GGUF (about 2B active, 64 experts, top-4, LFM Open License v1.0, Q2_K_L about 9.5 GB) and stays off unless experimental, license, local-file, llama.cpp, RAM, and disk gates all pass. Nothing downloads it. NInfer and Basalt stay unused without a matching NVIDIA GPU. The benchmark scorer computes speed and JSON checks from a real observation and does not invent a model score. `indus-bot-core/test/inference.test.ts`.
 - Assist requests go through the hub, only for read or draft tasks, with a depth cap of 2 and a 10-minute duplicate block.
 - Missions tab on the hub reads workflows, dispatches, audit, recorded inference, CPU count, memory, and disk from the machine. Pause, resume, emergency stop, and cancel call the real endpoints. Numbers are omitted when the host cannot be read. They are not filled in.
 
@@ -46,7 +47,7 @@ Working tree at the start of this branch was clean. All 21 workspace test suites
 - Cancelling a job that has already started.
 - Quiet hours as a clock. Pause and emergency stop are the controls.
 - Historical CPU, RAM, and disk charts.
-- A live benchmark of Qwen2.5:7B. Do not set `INDUS_ALLOW_LARGE_MODEL` until that benchmark is reviewed.
+- A live benchmark of Qwen2.5:7B or LFM2.5-24B-A2B. The scorer exists, and the only measured sample is a fixture. Do not set `INDUS_ALLOW_LARGE_MODEL` or `INDUS_ALLOW_EXPERIMENTAL` until a benchmark on this machine is reviewed. The GGUF is not downloaded.
 - Production deploy.
 
 ## Rollback

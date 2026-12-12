@@ -12,6 +12,7 @@ import {
   signSso,
   verifyPassword,
 } from '@indus/bot-core';
+import { inferenceStatus, readHardware } from '@indus/bot-core';
 import { hostSample } from './host';
 import { recall, recentInference, recordInference, remember } from './memory';
 import { cancelWorkflow, createMission, dispatchReady, requestAssist } from './missions';
@@ -415,7 +416,14 @@ app.post('/api/instruct', requireUser, async (req, res) => {
 app.get('/api/missions', requireUser, (_req, res) => {
   const trace = recentTrace(db, 20);
   const audit = db.prepare(`SELECT at, actor, action, ref, detail FROM audit ORDER BY id DESC LIMIT 20`).all();
-  res.json({ emergency: opsFlag(db, 'emergency') === '1', ...trace, audit, inference: recentInference(db), host: hostSample() });
+  res.json({
+    emergency: opsFlag(db, 'emergency') === '1',
+    ...trace,
+    audit,
+    inference: recentInference(db),
+    inferenceManager: inferenceStatus(process.env, readHardware()),
+    host: hostSample(),
+  });
 });
 
 app.post('/api/control', requireUser, async (req, res) => {

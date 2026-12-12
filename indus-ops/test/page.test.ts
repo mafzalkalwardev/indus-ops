@@ -7,4 +7,5 @@ it('renders the owner board', () => {
   expect(html).toContain('Nothing public leaves without an approval');
   expect(html).toContain('Missions');
   expect(html).toContain('Emergency stop');
+  expect(html).toContain('Speed figures appear only after a recorded benchmark.');
 });
