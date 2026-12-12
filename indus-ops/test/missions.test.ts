@@ -81,9 +81,11 @@ it('keeps a cancelled mission cancelled when the in-flight job reports back', as
   expect((db.prepare(`SELECT status FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string }).status).toBe('dispatching');
   expect(cancelWorkflow(db, mission.workflowId, 'owner', now).ok).toBe(true);
   release();
-  await flushing;
-  const row = db.prepare(`SELECT status, idempotency_key FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string; idempotency_key: string };
+  const flushed = await flushing;
+  expect(flushed.cancelJobIds).toEqual([9]);
+  const row = db.prepare(`SELECT status, idempotency_key, scheduler_job_id FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string; idempotency_key: string; scheduler_job_id: number };
   expect(row.status).toBe('cancelled');
+  expect(row.scheduler_job_id).toBe(9);
   expect((db.prepare(`SELECT status FROM workflows WHERE id = ?`).get(mission.workflowId) as { status: string }).status).toBe('cancelled');
   recordDispatchResult(db, { idempotencyKey: row.idempotency_key, jobId: 9, status: 'done', evidence: 'The check finished after cancel.' });
   expect((db.prepare(`SELECT status FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string }).status).toBe('cancelled');

@@ -7,7 +7,7 @@ function sentences(text: string): string[] {
 const NEGATION = /\b(not|no|none|never|without|wasn.t|weren.t|didn.t|cannot|can.t)\b/i;
 
 function clauses(sentence: string): string[] {
-  return sentence.split(/\s*(?:,|;|\band\b|\bbut\b|\bwhile\b|\balthough\b)\s*/i).map((part) => part.trim()).filter(Boolean);
+  return sentence.split(/\s*(?:;|\band\b|\bbut\b|\bwhile\b|\balthough\b)\s*/i).map((part) => part.trim()).filter(Boolean);
 }
 
 function deniedBefore(clause: string, verb: RegExp): boolean {

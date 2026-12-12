@@ -236,6 +236,7 @@ app.post('/api/internal/events', async (req, res) => {
     schedulerAvailable: gate.available,
   });
   if (!result.accepted) return res.status(result.status).json({ error: result.error });
+  if (result.cancelJobIds?.length) await cancelSchedulerJobs(gate.baseUrl, result.cancelJobIds);
   res.status(result.status).json({ ok: result.status === 200 || result.status === 201, ...result });
 });
 
@@ -254,7 +255,10 @@ app.post('/api/internal/dispatches/result', async (req, res) => {
   if (!result.ok) return res.status(404).json(result);
   if (result.workflowId && status === 'done' && opsFlag(db, 'emergency') !== '1') {
     const gate = await schedulerGate();
-    if (gate.available && !gate.paused && gate.baseUrl) await dispatchReady(db, result.workflowId, jobPoster(gate.baseUrl));
+    if (gate.available && !gate.paused && gate.baseUrl) {
+      const ready = await dispatchReady(db, result.workflowId, jobPoster(gate.baseUrl));
+      await cancelSchedulerJobs(gate.baseUrl, ready.cancelJobIds);
+    }
   }
   res.json(result);
 });
@@ -265,9 +269,11 @@ app.post('/api/internal/missions', async (req, res) => {
   if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
   if (req.body?.model) recordInference(db, { role: 'plan', model: String(req.body.model), durationMs: Number(req.body.durationMs || 0), ok: true, detail: 'Commander plan' });
   const gate = await schedulerGate();
-  const queued = gate.available && !gate.paused && gate.baseUrl && opsFlag(db, 'emergency') !== '1'
+  const ready = gate.available && !gate.paused && gate.baseUrl && opsFlag(db, 'emergency') !== '1'
     ? await dispatchReady(db, mission.workflowId, jobPoster(gate.baseUrl))
-    : 0;
+    : { queued: 0, cancelJobIds: [] as number[] };
+  if (gate.baseUrl) await cancelSchedulerJobs(gate.baseUrl, ready.cancelJobIds);
+  const queued = ready.queued;
   res.status(201).json({ ...mission, queued });
 });
 
@@ -276,7 +282,9 @@ app.post('/api/internal/assist', async (req, res) => {
   const mission = requestAssist(db, { from: req.body?.from, to: req.body?.to, task: req.body?.task, reason: req.body?.reason, depth: Number(req.body?.depth || 0) });
   if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
   const gate = await schedulerGate();
-  const queued = gate.available && !gate.paused && gate.baseUrl ? await dispatchReady(db, mission.workflowId, jobPoster(gate.baseUrl)) : 0;
+  const ready = gate.available && !gate.paused && gate.baseUrl ? await dispatchReady(db, mission.workflowId, jobPoster(gate.baseUrl)) : { queued: 0, cancelJobIds: [] as number[] };
+  if (gate.baseUrl) await cancelSchedulerJobs(gate.baseUrl, ready.cancelJobIds);
+  const queued = ready.queued;
   res.status(201).json({ ...mission, queued });
 });
 
@@ -449,6 +457,17 @@ app.post('/api/control', requireUser, async (req, res) => {
   res.status(response.status).json(body);
 });
 
+async function cancelSchedulerJobs(baseUrl: string | null, ids: number[]): Promise<void> {
+  if (!baseUrl) return;
+  for (const id of ids) {
+    await fetch(new URL(`/api/internal/jobs/${id}/cancel`, baseUrl), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2000),
+    }).catch(() => undefined);
+  }
+}
+
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');
   if (!result.ok) return res.status(400).json(result);
@@ -477,6 +496,7 @@ app.listen(port, host, () => {
         paused: gate.paused,
         schedulerAvailable: gate.available,
       });
+      if (gate.baseUrl && outcome.cancelJobIds?.length) await cancelSchedulerJobs(gate.baseUrl, outcome.cancelJobIds);
       if (outcome.failed.length) console.warn(`Orchestration dispatch failed: ${outcome.failed.map((item) => item.error).join('; ')}`);
     })().catch((error: unknown) => {
       console.warn(`Orchestration recovery failed: ${error instanceof Error ? error.message : error}`);

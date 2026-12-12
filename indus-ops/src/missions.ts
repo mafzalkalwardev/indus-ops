@@ -104,7 +104,7 @@ export function cancelWorkflow(db: Sqlite, workflowId: number, actor: string, no
   return { ok: true, jobIds: jobs.map((job) => job.scheduler_job_id) };
 }
 
-export async function dispatchReady(db: Sqlite, workflowId: number, postJob: JobPoster, now = new Date()): Promise<number> {
+export async function dispatchReady(db: Sqlite, workflowId: number, postJob: JobPoster, now = new Date()): Promise<{ queued: number; cancelJobIds: number[] }> {
   const result = await flushDispatches(db, postJob, now, workflowId);
-  return result.queued;
+  return { queued: result.queued, cancelJobIds: result.cancelJobIds };
 }

@@ -13,6 +13,7 @@ it('rejects claims that mail was sent or logs were reviewed', () => {
   expect(verifyEvidence('I did not send the email.').ok).toBe(true);
   expect(verifyEvidence('I reviewed the logs and no mail was sent.').ok).toBe(false);
   expect(verifyEvidence('I sent the email without waiting.').ok).toBe(false);
+  expect(verifyEvidence('The emails, sent this morning, left the outbox.').ok).toBe(false);
 });
 
 it('does not treat the reported VPS runs as an acceptance pass', () => {

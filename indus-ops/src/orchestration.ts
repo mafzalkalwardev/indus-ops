@@ -43,6 +43,7 @@ export type AcceptResult = {
   queued: number;
   pending: number;
   failed: { idempotencyKey: string; error: string }[];
+  cancelJobIds?: number[];
 };
 
 export function ensureOrchestration(db: Sqlite): void {
@@ -264,12 +265,13 @@ export async function acceptEvent(
   return { accepted: true, status: flushed.pending === 0 && flushed.failed.length === 0 ? 201 : 202, eventId: screened.eventId, workflowId, ...flushed };
 }
 
-export async function flushDispatches(db: Sqlite, postJob: JobPoster, now = new Date(), workflowId?: number): Promise<{ queued: number; pending: number; failed: { idempotencyKey: string; error: string }[] }> {
+export async function flushDispatches(db: Sqlite, postJob: JobPoster, now = new Date(), workflowId?: number): Promise<{ queued: number; pending: number; failed: { idempotencyKey: string; error: string }[]; cancelJobIds: number[] }> {
   ensureOrchestration(db);
   const due = (workflowId
     ? db.prepare(`SELECT id, workflow_id FROM dispatches WHERE status IN ('pending', 'failed') AND attempts < ? AND next_attempt_at <= ? AND workflow_id = ? ORDER BY id`).all(MAX_DISPATCH_ATTEMPTS, stamp(now), workflowId)
     : db.prepare(`SELECT id, workflow_id FROM dispatches WHERE status IN ('pending', 'failed') AND attempts < ? AND next_attempt_at <= ? ORDER BY id`).all(MAX_DISPATCH_ATTEMPTS, stamp(now))) as { id: number; workflow_id: number }[];
   const touched = new Set<number>();
+  const cancelJobIds: number[] = [];
   for (const candidate of due) {
     const claimed = db.prepare(`UPDATE dispatches SET status = 'dispatching', updated_at = ? WHERE id = ? AND status IN ('pending', 'failed') AND attempts < ?`).run(stamp(now), candidate.id, MAX_DISPATCH_ATTEMPTS);
     if (claimed.changes !== 1) continue;
@@ -289,8 +291,13 @@ export async function flushDispatches(db: Sqlite, postJob: JobPoster, now = new 
     const attempts = row.attempts + 1;
     const stillOurs = `WHERE id = ? AND status = 'dispatching'`;
     if (result.ok) {
-      db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, attempts = ?, last_error = NULL, updated_at = ? ${stillOurs}`)
+      const queued = db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, attempts = ?, last_error = NULL, updated_at = ? ${stillOurs}`)
         .run(result.jobId, attempts, stamp(now), row.id);
+      if (queued.changes !== 1) {
+        const kept = db.prepare(`UPDATE dispatches SET scheduler_job_id = ?, updated_at = ? WHERE id = ? AND status = 'cancelled' AND scheduler_job_id IS NULL`)
+          .run(result.jobId, stamp(now), row.id);
+        if (kept.changes === 1) cancelJobIds.push(result.jobId);
+      }
     } else if (attempts >= MAX_DISPATCH_ATTEMPTS) {
       db.prepare(`UPDATE dispatches SET status = 'failed', attempts = ?, last_error = ?, updated_at = ? ${stillOurs}`)
         .run(attempts, result.error, stamp(now), row.id);
@@ -304,8 +311,8 @@ export async function flushDispatches(db: Sqlite, postJob: JobPoster, now = new 
   for (const id of ids) rollup(db, id, stamp(now));
   return ids.reduce((sum, id) => {
     const one = counts(db, id);
-    return { queued: sum.queued + one.queued, pending: sum.pending + one.pending, failed: [...sum.failed, ...one.failed] };
-  }, { queued: 0, pending: 0, failed: [] as { idempotencyKey: string; error: string }[] });
+    return { queued: sum.queued + one.queued, pending: sum.pending + one.pending, failed: [...sum.failed, ...one.failed], cancelJobIds };
+  }, { queued: 0, pending: 0, failed: [] as { idempotencyKey: string; error: string }[], cancelJobIds });
 }
 
 export function reclaimDispatches(db: Sqlite): number {
@@ -358,10 +365,10 @@ export function releaseHeld(db: Sqlite, now = new Date()): number {
   return rows.length;
 }
 
-export async function recoverOrchestration(db: Sqlite, postJob: JobPoster, options: { paused: boolean; schedulerAvailable: boolean; now?: Date }): Promise<{ queued: number; pending: number; failed: { idempotencyKey: string; error: string }[]; paused?: boolean }> {
-  if (opsFlag(db, 'emergency') === '1') return { queued: 0, pending: 0, failed: [], paused: true };
-  if (!options.schedulerAvailable) return { queued: 0, pending: 0, failed: [], paused: options.paused };
-  if (options.paused) return { queued: 0, pending: 0, failed: [], paused: true };
+export async function recoverOrchestration(db: Sqlite, postJob: JobPoster, options: { paused: boolean; schedulerAvailable: boolean; now?: Date }): Promise<{ queued: number; pending: number; failed: { idempotencyKey: string; error: string }[]; cancelJobIds: number[]; paused?: boolean }> {
+  if (opsFlag(db, 'emergency') === '1') return { queued: 0, pending: 0, failed: [], cancelJobIds: [], paused: true };
+  if (!options.schedulerAvailable) return { queued: 0, pending: 0, failed: [], cancelJobIds: [], paused: options.paused };
+  if (options.paused) return { queued: 0, pending: 0, failed: [], cancelJobIds: [], paused: true };
   releaseHeld(db, options.now);
   const flushed = await flushDispatches(db, postJob, options.now);
   return flushed;
