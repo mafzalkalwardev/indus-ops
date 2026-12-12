@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PREFIX = 'enc:v1:';
@@ -39,30 +39,42 @@ function readRoleToken(file: string, fleetToken: string): string {
   return text.length >= 16 && text !== fleetToken ? text : '';
 }
 
+function withRoleLock<T>(dir: string, role: string, fn: () => T): T {
+  const lock = path.join(dir, `${role}.lock`);
+  const start = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 2000) rmSync(lock, { recursive: true, force: true });
+      } catch { /* the lock directory went away */ }
+      if (Date.now() - start > 3000) throw new Error(`The ${role} token lock was not released.`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 export function ensureRoleToken(dir: string, role: 'commander' | 'scheduler', envValue?: string, fleetToken = ''): string {
   if (envValue && envValue.length >= 16 && envValue !== fleetToken) return envValue;
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${role}.token`);
-  const existing = readRoleToken(file, fleetToken);
-  if (existing) return existing;
-  const created = randomBytes(24).toString('hex');
-  try {
-    const fd = openSync(file, 'wx', 0o600);
-    try {
-      writeFileSync(fd, `${created}\n`);
-    } finally {
-      closeSync(fd);
-    }
+  return withRoleLock(dir, role, () => {
+    const existing = readRoleToken(file, fleetToken);
+    if (existing) return existing;
+    const created = randomBytes(24).toString('hex');
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${created}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
     return created;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-  }
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const stored = readRoleToken(file, fleetToken);
-    if (stored) return stored;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-  }
-  throw new Error(`The ${role} token file was not ready.`);
+  });
 }
 
 export function safeEqual(a: string, b: string): boolean {
