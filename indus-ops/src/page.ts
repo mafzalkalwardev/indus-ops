@@ -123,6 +123,23 @@ export function hubPage(): string {
     @keyframes agent-blink { 0%,46%,50%,100% { opacity:1; } 48% { opacity:.15; } }
     @keyframes agent-scan { from { top:0; } to { top:100%; } }
     @media(prefers-reduced-motion:reduce){ .agent-stage *, .agent-stage::after { animation:none!important; } }
+    .neural-room { position:relative; border:1px solid var(--line); border-radius:18px; overflow:hidden; background:radial-gradient(ellipse at center,#163743,#0b111b 70%); }
+    .neural-room svg { display:block; width:100%; height:auto; max-height:620px; }
+    .neural-room .wire { stroke:#385b6b; stroke-width:1; fill:none; opacity:.6; }
+    .neural-room .wire.running { stroke:#7ee0ff; stroke-dasharray:5 12; animation:neural-flow 1.4s linear infinite; opacity:1; }
+    .neural-room .node { color:#8bd9cc; cursor:pointer; }
+    .neural-room .node.offline,.neural-room .node.quiet { color:#657486; }
+    .neural-room .node.running { color:#7ee0ff; }
+    .neural-room .node .halo { transform-box:fill-box; transform-origin:center; }
+    .neural-room .node.running .halo { animation:neural-spin 5s linear infinite; }
+    .neural-room .node:hover .core,.neural-room a:focus-visible .core { stroke-width:4; }
+    .neural-room text { fill:var(--ink); font:11px system-ui,sans-serif; text-anchor:middle; }
+    .neural-room .core-label { font-weight:700; font-size:13px; }
+    .neural-caption { padding:10px 16px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); }
+    @keyframes neural-flow { to { stroke-dashoffset:-34; } }
+    @keyframes neural-spin { to { transform:rotate(360deg); } }
+    @media(prefers-reduced-motion:reduce){ .neural-room * { animation:none!important; } }
+    @media(max-width:600px){ .neural-room { overflow-x:auto; } .neural-room svg { min-width:640px; } }
   </style>
 </head>
 <body>
@@ -173,6 +190,20 @@ export function hubPage(): string {
         + '<div class="bot-foot">'+(pend ? '<a class="pend" href="#inbox" data-go="inbox">'+pend+' pending · review</a>' : '<span class="sub">Pending 0</span>')
         + '<a class="btn ghost" href="/bots/'+esc(bot.id)+'/">Open '+esc(bot.name)+' →</a></div></article>';
     }
+    function neuralMap(bots){
+      const commander = bots.find(b=>String(b.id).toLowerCase().includes('commander'));
+      const peers = bots.filter(b=>b!==commander);
+      const nodes = peers.map((b,i)=>{
+        const angle = -Math.PI/2 + i*2*Math.PI/Math.max(1,peers.length);
+        return {b,x:450+350*Math.cos(angle),y:300+225*Math.sin(angle)};
+      });
+      const wires = nodes.map(({b,x,y})=>'<path class="wire '+stateOf(b).cls+'" d="M450 300 Q'+((450+x)/2)+' '+((300+y)/2-25)+' '+x+' '+y+'"/>').join('');
+      function node(b,x,y,central){
+        const s=stateOf(b), radius=central?46:21;
+        return '<a href="/bots/'+encodeURIComponent(b.id)+'/" aria-label="'+esc(b.name)+' — '+s.label+'"><g class="node '+s.cls+'" transform="translate('+x+' '+y+')"><circle r="'+(radius+8)+'" fill="none" stroke="currentColor" opacity=".18"/><circle class="halo" r="'+(radius+4)+'" stroke="currentColor" stroke-dasharray="9 6 2 6" fill="none"/><circle class="core" r="'+radius+'" fill="#102330" stroke="currentColor" stroke-width="1.5"/><circle r="'+(radius*.48)+'" fill="currentColor" opacity=".17"/><circle r="'+(radius*.16)+'" fill="currentColor"/><text class="'+(central?'core-label':'')+'" y="'+(radius+20)+'">'+esc(b.name)+'</text></g></a>';
+      }
+      return '<svg viewBox="0 0 900 600" role="group" aria-label="Agent status network"><defs><pattern id="neural-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#8bd9cc" stroke-opacity=".07"/></pattern></defs><rect width="900" height="600" fill="url(#neural-grid)"/><ellipse cx="450" cy="300" rx="350" ry="225" fill="none" stroke="#385b6b" stroke-dasharray="3 8"/>'+wires+nodes.map(({b,x,y})=>node(b,x,y,false)).join('')+(commander?node(commander,450,300,true):'<text x="450" y="300">Commander not registered</text>')+'</svg><div class="neural-caption">Agent topology · animated links indicate running agents, not verified message transfers. Select a node to open its dashboard.</div>';
+    }
     function paintOverview(data){
       pendingCount = Number(data.pending || 0);
       const bots = data.bots || [];
@@ -183,6 +214,11 @@ export function hubPage(): string {
       summary.innerHTML = (data.paused ? '<span class="banner">Scheduler is paused.</span>' : '')
         + (pendingCount ? '<a class="btn primary" href="#inbox" data-go="inbox">'+pendingCount+' approval'+(pendingCount===1?'':'s')+' waiting · Open inbox</a>' : '<span class="stat">No approvals waiting.</span>')
         + '<span class="stat">'+online+' of '+bots.length+' bots online</span>';
+      const room = document.getElementById('neural-room');
+      if(room){
+        const map = neuralMap(bots);
+        if(room.dataset.html!==map){room.innerHTML=map;room.dataset.html=map;}
+      }
       const kpis = document.getElementById('fleet-kpis');
       if (kpis) {
         const running = bots.filter(b => stateOf(b).cls === 'running').length;
@@ -203,7 +239,7 @@ export function hubPage(): string {
         if (name === 'instruct') return await instruct();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
-        shell('Command center', '<section class="fleet-kpis" id="fleet-kpis" aria-label="Fleet metrics"></section><div class="bar" id="summary"></div><div class="fleet-intro"><div><h2>Agent workforce</h2><p class="sub">Monitor specialists and open their workspaces.</p></div><input class="fleet-search" id="fleet-search" type="search" aria-label="Search agents" placeholder="Search agents…"></div><section class="grid" id="fleet"></section>', 'overview');
+        shell('Command center', '<section class="fleet-kpis" id="fleet-kpis" aria-label="Fleet metrics"></section><div class="bar" id="summary"></div><section class="neural-room" id="neural-room" aria-label="Intelligence network"></section><div class="fleet-intro"><div><h2>Agent workforce</h2><p class="sub">Monitor specialists and open their workspaces.</p></div><input class="fleet-search" id="fleet-search" type="search" aria-label="Search agents" placeholder="Search agents…"></div><section class="grid" id="fleet"></section>', 'overview');
         let latestOverview = data;
         document.getElementById('fleet-search').oninput = () => paintOverview(latestOverview);
         paintOverview(data);
