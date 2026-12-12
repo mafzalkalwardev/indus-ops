@@ -1,0 +1,54 @@
+# INDUS Ops 2.0 progress
+
+Branch: `cursor/ops-2-0-a37a`. This is not deployed and it is not merged.
+
+## Phase 1 — reconciliation
+
+| Source | Decision |
+| --- | --- |
+| `origin/main` `8676dd4` | Base. Includes Claude’s animated bot pages from pull request #4. |
+| Pull request #5 `cursor/orchestration-a37a` | Kept. Commits `470494f` and `4ea9883` are in this branch. |
+| Pull request #2 `cursor/fix-nginx-disk-a37a` | Kept the Nginx 1.24 listen line and the install-script change. Commit `b1612b1`. |
+| Pull request #3 `cursor/bot-ui-a37a` | Not merged. It rewrites `indus-bot-core/src/ui.ts` and the scheduler page that Claude already replaced. The marketing media sentence and the support-widget admin note were copied across because they do not replace that UI. |
+
+Working tree at the start of this branch was clean. All 21 workspace test suites passed before these commits and again after them. Two `tsc` errors in `indus-bot-core/src/service.ts` (lines 492 and 500, `detail` optional versus `null`) were already there and are unchanged. There is no lint script in the repo.
+
+## Completed
+
+- Durable event outbox and inbox, stable ids, deduplication, allowlisted sources, minimal payloads, dry-run isolation, pause holds, bounded dispatch retries, and restart reclaim of a `dispatching` row. Covered by `indus-ops/test/orchestration.test.ts` and `indus-bot-core/test/outbox.test.ts`.
+- Workflow steps can wait on an earlier step. The disk-high drill waits for the security audit. `indus-ops/test/missions.test.ts`.
+- Cancel marks unfinished steps `cancelled` and the scheduler can cancel a job that has not started. A running job is left to finish.
+- Emergency stop refuses new live events and new missions. Audit rows record missions, assists, cancels, and the stop.
+- Shared memory in the hub sqlite file: kinds, source, project isolation, owner-only sensitivity, and expiry for observations and conversations. `indus-ops/test/memory.test.ts`.
+- Commander asks the hub for a mission instead of inventing tasks, and it recalls notes before planning. Inquiries recall notes before a draft. The model still cannot order publish, send, deploy, or apply-fix.
+- Model router: light model stays `qwen2.5:3b`. A configured 7B plan model is not used unless `INDUS_ALLOW_LARGE_MODEL=1`. Paid or remote fallback names are rejected. `indus-bot-core/test/models.test.ts`. One shared inference lock remains. Calls already time out through `AbortSignal.timeout`.
+- Assist requests go through the hub, only for read or draft tasks, with a depth cap of 2 and a 10-minute duplicate block.
+- Missions tab on the hub reads workflows, dispatches, audit, recorded inference, CPU count, memory, and disk from the machine. Pause, resume, emergency stop, and cancel call the real endpoints. Numbers are omitted when the host cannot be read. They are not filled in.
+
+## Commits
+
+- `b1612b1` Keep the VPS install going when Nginx is 1.24 or the model download fails.
+- `ef38b27` Wait for workflow dependencies and allow cancellation.
+- `5acc6eb` Add shared memory, a local model router, and the missions board.
+- Earlier on this branch: `470494f`, `4ea9883`.
+
+## Tests
+
+`npm test` passed for all 21 workspaces after `5acc6eb`. `tsc` is clean except the two pre-existing `service.ts` errors. No browser run against https://ops.induswebagency.com was done. The 7B model was not downloaded or benchmarked here.
+
+## Not done
+
+- Per-bot tokens. Every bot still shares `INDUS_BOT_TOKEN`.
+- A drawn dependency graph. The missions tab lists steps and their `depends_json`.
+- Automatic assist from every specialist during a normal run. The endpoint exists; only an explicit request uses it.
+- Recall from every bot. Commander and Inquiries call it. The others have `ctx.recall` and do not call it yet.
+- A separate priority queue beyond the existing single inference lock.
+- Cancelling a job that has already started.
+- Quiet hours as a clock. Pause and emergency stop are the controls.
+- Historical CPU, RAM, and disk charts.
+- A live benchmark of Qwen2.5:7B. Do not set `INDUS_ALLOW_LARGE_MODEL` until that benchmark is reviewed.
+- Production deploy.
+
+## Rollback
+
+Do not copy this branch to the server until it is reviewed. The new hub tables are `events`, `workflows`, `dispatches`, `audit`, `ops_flags`, `memories`, and `inference_log`. Bots gain `event_outbox`. Account and approval tables are not migrated. To roll back, check out the previous release and restart the hub, scheduler, commander, monitor, inquiries, and leads. Leave the sqlite files in place. Extra tables are ignored by the older code, and pending dispatches stop being retried.
