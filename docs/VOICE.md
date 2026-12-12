@@ -1,5 +1,7 @@
 # Voice service
 
+The portable package that carries this voice map off the VPS is [the engine](ENGINE.md). The assignments below are unchanged.
+
 This is the shared offline voice path for the INDUS Ops hub. It does not change Voxyrn, and it does not copy the owner's voice recordings into git.
 
 The build machine used for this change did not have `/home/ubuntu/indus-voice-lab` or `/opt/voxyrn/models`. Every engine was probed and reported missing. No large model was downloaded. About 245 GB was free, so disk space was not the reason. Neural latency and Kokoro RAM were not measured, because the files were not here. That is not a production acceptance test.

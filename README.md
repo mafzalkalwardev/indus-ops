@@ -8,6 +8,8 @@ INDUS Ops is the self-hosted operations fleet for [INDUS Web Agency](https://ind
 
 The local model is Ollama on CPU. Default model: `qwen2.5:3b` (Q4). Change `LLM_MODEL` if you want `llama3.2:3b` or a smaller `qwen2.5:1.5b`. No paid API is required. A free OpenAI-compatible server can be swapped in later with `INDUS_LLM_PROVIDER=openai-compatible`.
 
+The portable engine in [indus-engine](indus-engine/) is the shared piece for this repo and for INDUS AI OS. It resolves a home directory, reports hardware, keeps the voice map, and exports an offline bundle. It does not deploy the VPS and it does not download model weights. See [docs/ENGINE.md](docs/ENGINE.md) and [docs/MIGRATION.md](docs/MIGRATION.md).
+
 Bots share one LLM lock, so inference never overlaps video renders. Idle bots are small Node processes.
 
 ## Services
