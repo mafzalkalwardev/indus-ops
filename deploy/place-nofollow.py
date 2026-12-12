@@ -61,7 +61,78 @@ def copy_entry(src, dirfd, name):
     raise SystemExit(f"Refusing to copy special file {src}.")
 
 
+def excluded(rel, mode):
+    parts = rel.split("/") if rel else []
+    if not parts:
+        return False
+    if parts[0] in {"shared", "data", ".env"}:
+        return True
+    if len(parts) >= 2 and parts[0].startswith("indus-") and parts[1] == "data":
+        return True
+    if mode == "upgrade" and parts[0] in {".git", "node_modules"}:
+        return True
+    if mode == "upgrade" and len(parts) >= 2 and parts[1] == "node_modules":
+        return True
+    return False
+
+
+def merge(src, dirfd, rel, mode):
+    src_names = set(os.listdir(src))
+    for name in os.listdir(dirfd):
+        child = f"{rel}/{name}" if rel else name
+        if excluded(child, mode) or name in src_names:
+            continue
+        remove(dirfd, name)
+    for name in sorted(src_names):
+        child = f"{rel}/{name}" if rel else name
+        if excluded(child, mode):
+            continue
+        src_path = os.path.join(src, name)
+        src_info = os.lstat(src_path)
+        try:
+            dest_info = os.lstat(name, dir_fd=dirfd)
+        except FileNotFoundError:
+            copy_entry(src_path, dirfd, name)
+            continue
+        if stat.S_ISLNK(dest_info.st_mode):
+            os.unlink(name, dir_fd=dirfd)
+            copy_entry(src_path, dirfd, name)
+            continue
+        if stat.S_ISDIR(src_info.st_mode) and stat.S_ISDIR(dest_info.st_mode):
+            try:
+                sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd)
+            except OSError as error:
+                raise SystemExit(f"Refusing to enter {child}: {error.strerror}") from None
+            try:
+                merge(src_path, sub, child, mode)
+            finally:
+                os.close(sub)
+            continue
+        remove(dirfd, name)
+        copy_entry(src_path, dirfd, name)
+
+
+def merge_main(mode, src, dest):
+    if mode not in {"upgrade", "restore"}:
+        raise SystemExit("The copy mode must be upgrade or restore.")
+    if not os.path.isdir(src) or os.path.islink(src):
+        raise SystemExit(f"Refusing to copy from {src}.")
+    try:
+        fd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise SystemExit(f"Refusing to open {dest}: {error.strerror}") from None
+    try:
+        merge(src, fd, "", mode)
+    finally:
+        os.close(fd)
+
+
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "--merge":
+        merge_main(sys.argv[2], sys.argv[3], sys.argv[4])
+        return
+    if len(sys.argv) != 4:
+        raise SystemExit("Usage: place-nofollow.py PARENT NAME SRC")
     parent, name, src = sys.argv[1:]
     if name in {".", ".."} or "/" in name or not name or name.startswith(".indus-stage-"):
         raise SystemExit("Refusing a path name.")

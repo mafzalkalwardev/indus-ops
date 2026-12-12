@@ -394,7 +394,14 @@ restore_code() {
   # own data, shared, and .env unless the operator asks to restore those too.
   # Excludes are anchored so nodemailer/lib/shared and package data directories
   # are restored with the rest of node_modules.
-  if ! rsync -a --checksum --delete "${PERSIST_EXCLUDES[@]}" "${tmp}/" "${DEST}/"; then
+  if [[ -L "${DEST}" ]]; then
+    echo "Refusing to restore through a symlink at ${DEST}." >&2
+    rm -rf "${tmp}"
+    return 1
+  fi
+  # Place each entry without following a directory symlink. rsync would write
+  # and delete through one that the service user swapped in before this copy.
+  if ! python3 "${SCRIPT_DIR}/place-nofollow.py" --merge restore "${tmp}" "${DEST}"; then
     rm -rf "${tmp}"
     return 1
   fi
@@ -615,7 +622,13 @@ if [[ "${INDUS_FAIL_AFTER_SNAPSHOT:-}" == "1" ]]; then
   recover_copy
 fi
 
-if ! rsync -a --checksum --delete "${SOURCE_EXCLUDES[@]}" "${STAGE}/" "${DEST}/"; then
+if [[ -L "${DEST}" ]]; then
+  echo "Refusing to copy through a symlink at ${DEST}." >&2
+  recover_copy
+fi
+# Place each entry without following a directory symlink. rsync would write
+# and delete through one that the service user swapped in before this copy.
+if ! python3 "${SCRIPT_DIR}/place-nofollow.py" --merge upgrade "${STAGE}" "${DEST}"; then
   recover_copy
 fi
 if ! copy_node_modules "${STAGE}" "${DEST}"; then
