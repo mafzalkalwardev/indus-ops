@@ -140,6 +140,14 @@ export function hubPage(): string {
     @keyframes neural-spin { to { transform:rotate(360deg); } }
     @media(prefers-reduced-motion:reduce){ .neural-room * { animation:none!important; } }
     @media(max-width:600px){ .neural-room { overflow-x:auto; } .neural-room svg { min-width:640px; } }
+    .neural-room { background:radial-gradient(ellipse at center,#153e50,#060e19 75%); }
+    .neural-room .core-orbit { transform-origin:450px 300px; animation:neural-spin 24s linear infinite; }
+    .neural-room .core-orbit.reverse { animation-direction:reverse; animation-duration:16s; }
+    .neural-room .core-pulse { animation:core-pulse 2.5s ease-in-out infinite; }
+    .neural-room .node .halo { opacity:.75; }
+    .neural-room .node.running .core { filter:url(#neural-glow); }
+    @keyframes core-pulse { 50% { opacity:.4; } }
+    @media(prefers-reduced-motion:reduce){ .neural-room * { animation:none!important; } }
   </style>
 </head>
 <body>
@@ -197,12 +205,15 @@ export function hubPage(): string {
         const angle = -Math.PI/2 + i*2*Math.PI/Math.max(1,peers.length);
         return {b,x:450+350*Math.cos(angle),y:300+225*Math.sin(angle)};
       });
-      const wires = nodes.map(({b,x,y})=>'<path class="wire '+stateOf(b).cls+'" d="M450 300 Q'+((450+x)/2)+' '+((300+y)/2-25)+' '+x+' '+y+'"/>').join('');
+      const wires = nodes.map(({b,x,y})=>{
+        const d='M450 300 Q'+((450+x)/2)+' '+((300+y)/2-25)+' '+x+' '+y;
+        return '<path class="wire" d="'+d+'"/>'+(stateOf(b).cls==='running'?'<path class="wire running" d="'+d+'"/>':'');
+      }).join('');
       function node(b,x,y,central){
         const s=stateOf(b), radius=central?46:21;
         return '<a href="/bots/'+encodeURIComponent(b.id)+'/" aria-label="'+esc(b.name)+' — '+s.label+'"><g class="node '+s.cls+'" transform="translate('+x+' '+y+')"><circle r="'+(radius+8)+'" fill="none" stroke="currentColor" opacity=".18"/><circle class="halo" r="'+(radius+4)+'" stroke="currentColor" stroke-dasharray="9 6 2 6" fill="none"/><circle class="core" r="'+radius+'" fill="#102330" stroke="currentColor" stroke-width="1.5"/><circle r="'+(radius*.48)+'" fill="currentColor" opacity=".17"/><circle r="'+(radius*.16)+'" fill="currentColor"/><text class="'+(central?'core-label':'')+'" y="'+(radius+20)+'">'+esc(b.name)+'</text></g></a>';
       }
-      return '<svg viewBox="0 0 900 600" role="group" aria-label="Agent status network"><defs><pattern id="neural-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#8bd9cc" stroke-opacity=".07"/></pattern></defs><rect width="900" height="600" fill="url(#neural-grid)"/><ellipse cx="450" cy="300" rx="350" ry="225" fill="none" stroke="#385b6b" stroke-dasharray="3 8"/>'+wires+nodes.map(({b,x,y})=>node(b,x,y,false)).join('')+(commander?node(commander,450,300,true):'<text x="450" y="300">Commander not registered</text>')+'</svg><div class="neural-caption">Agent topology · animated links indicate running agents, not verified message transfers. Select a node to open its dashboard.</div>';
+      return '<svg viewBox="0 0 900 600" role="group" aria-label="Agent status network"><defs><radialGradient id="neural-core"><stop stop-color="#dcffff"/><stop offset=".25" stop-color="#62e6ec"/><stop offset=".6" stop-color="#17677f"/><stop offset="1" stop-color="#0a2038"/></radialGradient><filter id="neural-glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><pattern id="neural-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#8bd9cc" stroke-opacity=".07"/></pattern></defs><rect width="900" height="600" fill="url(#neural-grid)"/><ellipse cx="450" cy="300" rx="350" ry="225" fill="none" stroke="#385b6b" stroke-dasharray="3 8"/>'+wires+nodes.map(({b,x,y})=>node(b,x,y,false)).join('')+(commander?'<a href="/bots/'+encodeURIComponent(commander.id)+'/" aria-label="'+esc(commander.name)+' — '+stateOf(commander).label+'"><g class="node '+stateOf(commander).cls+'"><circle cx="450" cy="300" r="132" fill="none" stroke="currentColor" opacity=".12"/><circle class="core-orbit" cx="450" cy="300" r="116" fill="none" stroke="currentColor" stroke-dasharray="40 20 3 30" opacity=".5"/><circle class="core-orbit reverse" cx="450" cy="300" r="94" fill="none" stroke="currentColor" stroke-dasharray="85 35 2 10" opacity=".7"/><circle class="core" cx="450" cy="300" r="73" fill="#0b2437" stroke="currentColor"/><circle cx="450" cy="300" r="54" fill="url(#neural-core)" opacity=".8"/><path d="M450 253L491 277V323L450 347L409 323V277Z M450 253V347 M409 277L491 323 M491 277L409 323" fill="none" stroke="currentColor"/><circle class="'+(stateOf(commander).cls==='running'?'core-pulse':'')+'" cx="450" cy="300" r="14" fill="currentColor"/><rect x="378" y="379" width="144" height="35" rx="6" fill="#07121f" stroke="#32788b"/><text x="450" y="393" class="core-label">INDUS COMMANDER</text><text x="450" y="406">'+stateOf(commander).label.toUpperCase()+'</text></g></a>':'<text x="450" y="300">Commander not registered</text>')+'</svg><div class="neural-caption">Agent topology · animated links indicate running agents, not verified message transfers. Select a node to open its dashboard.</div>';
     }
     function paintOverview(data){
       pendingCount = Number(data.pending || 0);
