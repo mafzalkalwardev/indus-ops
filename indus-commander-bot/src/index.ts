@@ -74,7 +74,7 @@ async function run(ctx: TaskContext): Promise<TaskResult> {
 }
 
 async function plan(ctx: TaskContext): Promise<TaskResult> {
-  const hubHeaders = { authorization: `Bearer ${process.env.INDUS_COMMANDER_TOKEN || ''}`, 'x-indus-bot': 'commander' };
+  const hubHeaders = { authorization: `Bearer ${process.env.INDUS_COMMANDER_TOKEN || process.env.INDUS_BOT_TOKEN || ''}`, 'x-indus-bot': 'commander' };
   const botHeaders = { authorization: `Bearer ${process.env.INDUS_BOT_TOKEN || ''}` };
   const hub = process.env.HUB_URL || 'http://127.0.0.1:41731';
   const scheduler = process.env.SCHEDULER_URL || 'http://127.0.0.1:41748';

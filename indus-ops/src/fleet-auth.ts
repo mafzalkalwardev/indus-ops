@@ -12,8 +12,10 @@ export function fleetIdentity(input: {
   if (!/^[a-z0-9-]{1,40}$/.test(botId)) return { ok: false, status: 401, error: 'Missing bot identity.' };
   const presented = bearer(input.authorization);
   if (PRIVILEGED.has(botId)) {
-    if (!input.commanderToken || input.commanderToken === input.fleetToken || !presented || !safeEqual(presented, input.commanderToken)) {
-      return { ok: false, status: 403, error: 'Commander needs its own token.' };
+    const distinct = Boolean(input.commanderToken) && input.commanderToken !== input.fleetToken;
+    const expected = distinct ? input.commanderToken : input.fleetToken;
+    if (!presented || !expected || !safeEqual(presented, expected)) {
+      return { ok: false, status: 403, error: 'Commander was not authenticated.' };
     }
     return { ok: true, botId };
   }

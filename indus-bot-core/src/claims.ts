@@ -32,10 +32,15 @@ export function unsupportedClaims(text: string): string[] {
     parts.forEach((clause, index) => {
       if (hit(clause)) found.push(clause);
       const next = parts[index + 1];
-      if (!next || hit(clause) || hit(next)) return;
-      const email = /\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(next) && !deniedBefore(next, emailVerb);
-      const logs = /\blogs?\b/i.test(clause) && logVerb.test(next) && !deniedBefore(next, logVerb);
-      if (email || logs) found.push(`${clause}, ${next}`);
+      if (!next || hit(next)) return;
+      const nounThenVerb = (/\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(next) && !deniedBefore(next, emailVerb))
+        || (/\blogs?\b/i.test(clause) && logVerb.test(next) && !deniedBefore(next, logVerb));
+      const verbThenNoun = (emailVerb.test(clause) && !deniedBefore(clause, emailVerb) && /\b(e-?mails?|inbox)\b/i.test(next))
+        || (logVerb.test(clause) && !deniedBefore(clause, logVerb) && /\blogs?\b/i.test(next));
+      if (nounThenVerb || verbThenNoun) {
+        if (!hit(clause)) found.push(clause);
+        found.push(next);
+      }
     });
   }
   return found;

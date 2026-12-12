@@ -16,6 +16,10 @@ it('rejects claims that mail was sent or logs were reviewed', () => {
   expect(verifyEvidence('The emails, sent this morning, left the outbox.').ok).toBe(false);
   expect(verifyEvidence('No mail was sent, I deployed the site.').ok).toBe(false);
   expect(verifyEvidence('The logs look normal, and nothing was sent.').ok).toBe(true);
+  expect(verifyEvidence('I sent, the customer emails.').ok).toBe(false);
+  const scrubbedSplit = scrubClaims('I sent the note and the customer emails.');
+  expect(scrubbedSplit.text).not.toContain('customer emails');
+  expect(scrubbedSplit.text).toContain('Execution claims were rejected');
 });
 
 it('does not treat the reported VPS runs as an acceptance pass', () => {

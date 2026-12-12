@@ -158,7 +158,7 @@ export function createBotService(opts: BotOptions) {
 
   const key = loadKey(env.INDUS_ENCRYPTION_KEY || env.SETTINGS_ENCRYPTION_KEY, sharedDir);
   const secretFields = opts.secretFields || [];
-  const token = env.INDUS_BOT_TOKEN || 'dev-bot-token';
+  const token = ((opts.id === 'commander' || opts.id === 'hub') && env.INDUS_COMMANDER_TOKEN) || env.INDUS_BOT_TOKEN || 'dev-bot-token';
   const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
   const host = loopbackHost(env.HOST);
   const port = Number(env.PORT || opts.defaultPort);

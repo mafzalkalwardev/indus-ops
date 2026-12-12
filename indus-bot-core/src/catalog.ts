@@ -257,7 +257,7 @@ export async function emitEvent(
   eventId?: string,
 ): Promise<EventPostResult> {
   const hub = env.HUB_URL;
-  const token = env.INDUS_BOT_TOKEN;
+  const token = (botId === 'commander' || botId === 'hub') && env.INDUS_COMMANDER_TOKEN ? env.INDUS_COMMANDER_TOKEN : env.INDUS_BOT_TOKEN;
   if (!hub || !token) return { ok: false, status: 0, error: 'Hub is not configured.' };
   try {
     const response = await fetchImpl(new URL('/api/internal/events', hub), {
