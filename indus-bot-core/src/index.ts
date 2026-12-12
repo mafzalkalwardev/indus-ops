@@ -25,3 +25,18 @@ export {
 } from './protocol';
 export type { PlanAction, PublicApprovalType } from './protocol';
 export { renderBotPage } from './ui';
+export {
+  AGENT_VOICES,
+  AFZAL_V2,
+  KOKORO_V1_ENGLISH,
+  assignmentReport,
+  createVoiceService,
+  defaultVoicePaths,
+  detectLanguage,
+  kokoroLoadCount,
+  planDelivery,
+  probeVoiceAssets,
+  resetVoiceRuntime,
+  voiceFor,
+} from './voice/index';
+export type { Mood, SpeakResult, VoicePaths } from './voice/index';

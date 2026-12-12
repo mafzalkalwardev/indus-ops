@@ -279,7 +279,7 @@ function page(): string {
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
 </style></head>
 <body>
-<header><div><p class="mark">INDUS · TIME</p><h1>Scheduler</h1></div>
+<header><div><p class="mark">INDUS · TIME</p><h1>Scheduler</h1><a href="/">Back to INDUS Ops</a></div>
 <div class="row"><span class="state"><i></i><span id="state">Loading…</span></span><button id="pause" type="button">Pause all</button></div></header>
 <main><div class="lane" id="lane"><p class="empty">Loading the board…</p></div></main>
 <script>

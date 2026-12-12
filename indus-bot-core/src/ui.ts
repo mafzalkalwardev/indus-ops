@@ -133,6 +133,7 @@ export function renderBotPage(input: {
       <p>${escapeHtml(input.description)}</p>
     </div>
     <div class="pill plain" id="pill" aria-live="polite">…</div>
+    <a class="btn ghost" href="/">Back to INDUS Ops</a>
     <div class="sweep"></div>
   </header>
   <main>
