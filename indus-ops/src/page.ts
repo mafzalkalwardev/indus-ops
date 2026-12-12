@@ -62,6 +62,30 @@ export function hubPage(): string {
     .bad { color: var(--bad); }
     @media (max-width: 900px) { h1 { font-size: 32px; } }
     @media (max-width: 560px) { header, main, nav { padding-left:14px; padding-right:14px; } .grid { grid-template-columns:1fr; } article.bot { min-height:0; } }
+    :root { --bg:#0b111b; --card:#141e2c; --ink:#edf3fa; --muted:#a4b3c6; --line:#29394d; --brass:#8bd9cc; --ok:#8bd9cc; }
+    body { font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); }
+    h1,h2 { font-family:inherit; font-weight:650; letter-spacing:-.025em; }
+    h1 { font-size:32px; }
+    article,.auth { background:var(--card); border-radius:12px; min-width:0; overflow-wrap:anywhere; }
+    button,.btn { border-radius:8px; }
+    input,textarea,select { background:var(--bg); }
+    #app:has(>nav) { display:grid; grid-template-columns:220px minmax(0,1fr); grid-template-rows:auto 1fr; min-height:100vh; }
+    #app>header { grid-column:2; padding:28px; }
+    #app>nav { grid-column:1; grid-row:1 / 3; position:sticky; top:0; height:100vh; align-content:start; flex-direction:column; flex-wrap:nowrap; padding:24px 14px; border-right:1px solid var(--line); background:#101925; }
+    #app>nav::before { content:"INDUS / OPS"; color:var(--brass); font-weight:700; letter-spacing:.12em; padding:8px 12px 24px; }
+    #app>nav button { width:100%; text-align:left; }
+    #app>nav button[aria-current="page"] { background:#203b40; }
+    #app>main { grid-column:2; padding:24px 28px 48px; min-width:0; align-content:start; }
+    .grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); }
+    .auth { width:calc(100% - 28px); }
+    @media(max-width:760px) {
+      #app:has(>nav) { display:block; }
+      #app>header { padding:20px 14px; }
+      #app>nav { height:auto; flex-direction:row; flex-wrap:wrap; padding:10px 14px; z-index:5; border-right:0; border-bottom:1px solid var(--line); }
+      #app>nav::before { display:none; }
+      #app>nav button { width:auto; padding:7px 10px; }
+      #app>main { padding:16px 14px 40px; }
+    }
   </style>
 </head>
 <body>
@@ -84,7 +108,7 @@ export function hubPage(): string {
     function shell(title, body, active){
       clearInterval(timer);
       const tab = (id, label, extra) => '<button type="button" data-go="'+id+'"'+(active===id?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';
-      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Overview')+tab('missions','Missions')+tab('inbox','Inbox',badge())+tab('instruct','Instruct')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
+      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Agent fleet')+tab('missions','Missions')+tab('inbox','Approvals',badge())+tab('instruct','Instructions')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => show(btn.dataset.go));
       const out = document.getElementById('out');
       if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
@@ -120,7 +144,7 @@ export function hubPage(): string {
       const html = bots.map(card).join('') || '<article><h2>Waiting for bots</h2><p>Start the bot processes. They register themselves within a few seconds.</p></article>';
       if (grid.dataset.html !== html) { grid.innerHTML = html; grid.dataset.html = html; }
       const nav = app.querySelector('[data-go="inbox"]');
-      if (nav) nav.innerHTML = 'Inbox'+badge();
+      if (nav) nav.innerHTML = 'Approvals'+badge();
       app.querySelectorAll('#app a[data-go]').forEach(a => a.onclick = (e) => { e.preventDefault(); show(a.dataset.go); });
     }
     async function show(name){
@@ -130,7 +154,7 @@ export function hubPage(): string {
         if (name === 'instruct') return await instruct();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
-        shell('Ops', '<div class="bar" id="summary"></div><section class="grid" id="fleet"></section>', 'overview');
+        shell('Command center', '<div class="bar" id="summary"></div><section class="grid" id="fleet"></section>', 'overview');
         paintOverview(data);
         timer = setInterval(async () => { if (document.hidden) return; try { paintOverview(await api('/api/overview')); } catch (e) { if (e.status === 401) boot(); } }, 5000);
       } catch (error) { if (error.status === 401) return boot(); app.innerHTML = '<main><article><h2>Could not load</h2><p class="bad">'+esc(error.message)+'</p><p><button type="button" class="ghost" onclick="boot()">Try again</button></p></article></main>'; }
