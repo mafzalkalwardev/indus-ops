@@ -293,6 +293,22 @@ export function findCached(rows: CacheRow[], query: { tenant: string; model: str
   return best && best.score >= threshold ? best.row : null;
 }
 
+const liveCache: CacheRow[] = [];
+
+export function cachedCompletion(tenant: string, model: string, prompt: string, now = Date.now()): string | null {
+  return findCached(liveCache, { tenant, model, prompt, now, threshold: 0.92 })?.response || null;
+}
+
+export function storeCompletion(tenant: string, model: string, prompt: string, response: string, ttlMs = 10 * 60_000, now = Date.now()): void {
+  liveCache.push({ tenant, model, prompt, response, expiresAt: now + ttlMs });
+  if (liveCache.length > 200) liveCache.shift();
+}
+
+export function clearCompletionCache(filter: { tenant?: string; model?: string } = {}): void {
+  const kept = invalidateCache(liveCache, filter);
+  liveCache.splice(0, liveCache.length, ...kept);
+}
+
 export function invalidateCache(rows: CacheRow[], filter: { tenant?: string; model?: string }): CacheRow[] {
   if (!filter.tenant && !filter.model) return rows;
   return rows.filter((row) => {

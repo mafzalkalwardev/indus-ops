@@ -9,7 +9,7 @@ import { bearer } from './http';
 import { completeLlm, llmHealth, withLlmLock } from './llm';
 import type { FieldSpec } from './protocol';
 import { catalogFor } from './catalog';
-import { contextBudget, fitContext, kvCacheMode, llamaCppBody, selectBackend, threadBudget } from './inference';
+import { cachedCompletion, contextBudget, fitContext, kvCacheMode, llamaCppBody, selectBackend, storeCompletion, threadBudget } from './inference';
 import { chooseModel, parseInstalled } from './models';
 import { deliverOutbox, saveOutbox } from './outbox';
 import { renderBotPage } from './ui';
@@ -287,6 +287,11 @@ export function createBotService(opts: BotOptions) {
           { role: 'system', content: system },
           { role: 'user', content: user },
         ], (ctxTokens || 8192) * 4);
+        const cachePrompt = `${system}\n${user}`;
+        if (env.INDUS_SEMANTIC_CACHE === '1') {
+          const hit = cachedCompletion(opts.id, model, cachePrompt);
+          if (hit) return { text: hit, model: `${model} (cached)`, durationMs: 0 };
+        }
         if (backend.backend === 'llama.cpp' && env.LLAMA_CPP_URL) {
           try {
             const started = Date.now();
@@ -300,10 +305,13 @@ export function createBotService(opts: BotOptions) {
             const data = await response.json() as { choices?: { message?: { content?: string } }[] };
             const text = data.choices?.[0]?.message?.content?.trim();
             if (!text) throw new Error('llama.cpp returned an empty reply.');
+            if (env.INDUS_SEMANTIC_CACHE === '1') storeCompletion(opts.id, model, cachePrompt, text);
             return { text, model, durationMs: Date.now() - started };
           } catch { /* Ollama remains the fallback. */ }
         }
-        return completeLlm({ ...config, model }, fitted.messages, { numThread: threads, numCtx: ctxTokens });
+        const result = await completeLlm({ ...config, model }, fitted.messages, { numThread: threads, numCtx: ctxTokens });
+        if (env.INDUS_SEMANTIC_CACHE === '1') storeCompletion(opts.id, model, cachePrompt, result.text);
+        return result;
       }),
       recall: async (query) => {
         if (!env.HUB_URL || !env.INDUS_BOT_TOKEN) return [];

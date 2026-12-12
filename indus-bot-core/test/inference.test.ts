@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   activationDecision,
+  cachedCompletion,
+  clearCompletionCache,
   concurrencyLimit,
   engineFit,
   findCached,
@@ -14,6 +16,7 @@ import {
   readHardware,
   scoreBenchmark,
   selectBackend,
+  storeCompletion,
   threadBudget,
 } from '../src/inference';
 
@@ -72,6 +75,10 @@ it('compresses old turns, isolates cache tenants, and scores only measured runs'
   expect(findCached(rows, { tenant: 'agency', model: 'qwen2.5:3b', prompt: 'check the disk on the server', now: 500 })).toBeNull();
   expect(findCached(rows, { tenant: 'other', model: 'qwen2.5:3b', prompt: 'check the disk on the server', now: 100 })?.response).toBe('secret');
   expect(invalidateCache(rows, { tenant: 'agency' })).toHaveLength(1);
+  clearCompletionCache();
+  storeCompletion('agency', 'qwen2.5:3b', 'check the disk on the server', 'high', 60_000, 1_000);
+  expect(cachedCompletion('other', 'qwen2.5:3b', 'check the disk on the server', 1_100)).toBeNull();
+  expect(cachedCompletion('agency', 'qwen2.5:3b', 'check the disk on the server', 1_100)).toBe('high');
   const scored = scoreBenchmark({
     backend: 'fixture',
     model: 'fixture',
