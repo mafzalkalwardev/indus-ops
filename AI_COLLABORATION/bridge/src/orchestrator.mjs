@@ -27,16 +27,18 @@ export function recoverLeases(queue, now = new Date(), outbox) {
 
 export function reconcileOutbox(queue, outbox) {
   if (!outbox) return [];
-  const rewritten = [];
-  for (const task of queue.read().tasks) {
-    if (!['done', 'failed', 'needs_approval'].includes(task.status)) continue;
-    const file = path.join(outbox, task.project, task.id, 'RESULT.md');
-    if (!existsSync(file) || readFileSync(file, 'utf8') !== resultBody(task)) {
+  return queue.locked((state) => {
+    const rewritten = [];
+    for (const task of state.tasks) {
+      if (!['done', 'failed', 'needs_approval'].includes(task.status)) continue;
+      const file = path.join(outbox, task.project, task.id, 'RESULT.md');
+      const body = resultBody(task);
+      if (existsSync(file) && readFileSync(file, 'utf8') === body) continue;
       writeResult(outbox, task);
       rewritten.push(task.id);
     }
-  }
-  return rewritten;
+    return rewritten;
+  });
 }
 
 export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {

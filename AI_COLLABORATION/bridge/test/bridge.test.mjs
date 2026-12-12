@@ -220,6 +220,17 @@ test('a stale outbox report is replaced with the terminal result', () => {
   assert.doesNotMatch(body, /Status: needs_approval/);
 });
 
+test('reconcile keeps a newer result written by another run', () => {
+  const { dir, queue, outbox } = harness();
+  const { task } = queue.enqueue(job('fresh'));
+  queue.update(task.id, { status: 'needs_approval', result: { summary: 'waiting' } });
+  const later = openQueue(path.join(dir, 'state'), 'indus-ops');
+  later.update(task.id, { status: 'done', attempts: 1, result: { summary: 'finished' } });
+  writeResult(outbox, later.read().tasks[0]);
+  assert.deepEqual(reconcileOutbox(queue, outbox), []);
+  assert.match(readFileSync(path.join(outbox, 'indus-ops', task.id, 'RESULT.md'), 'utf8'), /Status: done/);
+});
+
 test('recovery does not overwrite a task that already finished', () => {
   const { queue } = harness();
   const { task } = queue.enqueue(job('race'));

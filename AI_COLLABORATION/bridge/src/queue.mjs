@@ -75,6 +75,9 @@ export function openQueue(dir, project) {
     read() {
       return load();
     },
+    locked(fn) {
+      return withLock(lockDir, () => fn(load()));
+    },
     enqueue({ repo, source, externalId, instruction, actions, budgetCents = DEFAULT_BUDGET_CENTS }) {
       if (!safeRepo(repo) || !safeExternalId(externalId) || typeof source !== 'string' || !safeExternalId(source)) {
         return { created: false, rejected: 'Malformed repo, source, or id.' };
