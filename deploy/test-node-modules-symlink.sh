@@ -38,3 +38,17 @@ fi
 chmod 755 "${work}/stage2/node_modules/pkg" || true
 [[ "$(cat "${work}/dest2/node_modules/stay")" == "stay" ]]
 echo "A failed scratch copy left the installed node_modules in place."
+
+if sudo -n true; then
+  mnt="$(mktemp -d)"
+  sudo mount -t tmpfs -o size=16m tmpfs "${mnt}"
+  sudo chown "$(id -u):$(id -g)" "${mnt}"
+  mkdir -p "${mnt}/pkg"
+  printf 'cross\n' > "${work}/stage/node_modules/pkg/file"
+  python3 "${SCRIPT_DIR}/place-nofollow.py" "${mnt}" node_modules "${work}/stage/node_modules"
+  [[ "$(cat "${mnt}/node_modules/pkg/file")" == "cross" ]]
+  [[ "$(stat -c '%F' "${mnt}/node_modules")" == "directory" ]]
+  sudo umount "${mnt}"
+  rmdir "${mnt}"
+  echo "A cross-device place kept the new tree on the destination filesystem."
+fi
