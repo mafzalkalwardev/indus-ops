@@ -138,6 +138,12 @@ export function renderBotPage(input: {
     textarea,input[type=text],input[type=number],input[type=password] { background:var(--bg); }
     section[id],article[id] { scroll-margin-top:120px; }
     @media(max-width:560px){ .ops-nav { padding:8px 14px; } .ops-nav .home { flex-basis:100%; } .ops-nav a { padding:6px 8px; } }
+    :root { --gold:#d4af37; --champagne:#f4d58d; }
+    .ops-nav .home { color:var(--champagne); border-color:#806638; }
+    .mark { color:var(--champagne); }
+    .metric { border-top:1px solid #806638; }
+    header { background:linear-gradient(110deg,#29251e66,transparent 65%); }
+    article h2 { color:var(--champagne); }
   </style>
 </head>
 <body>
