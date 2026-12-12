@@ -1,4 +1,11 @@
 node_modules/
+indus-offline-bundle/
+*.gguf
+*.onnx
+*.safetensors
+*.wav
+*.mp3
+*.flac
 dist/
 data/
 .env

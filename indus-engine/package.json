@@ -1,0 +1,27 @@
+{
+  "name": "@indus/engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portable INDUS intelligence engine: hardware profile, voice map, model manifest, and offline bundle. No dashboard and no VPS path is required.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "accept": "vitest run"
+  },
+  "dependencies": {
+    "@indus/bot-core": "1.0.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}
