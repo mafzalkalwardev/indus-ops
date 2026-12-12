@@ -1,5 +1,6 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PREFIX = 'enc:v1:';
@@ -39,55 +40,64 @@ function readRoleToken(file: string, fleetToken: string): string {
   return text.length >= 16 && text !== fleetToken ? text : '';
 }
 
-function lockPid(lock: string): number {
-  try {
-    return Number(readFileSync(path.join(lock, 'pid'), 'utf8').trim());
-  } catch {
-    return 0;
-  }
+const ROLE_LOCK_PY = `
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    sys.stdout.buffer.write(b'.')
+    sys.stdout.buffer.flush()
+    sys.stdin.buffer.read()
+finally:
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+sys.stdout.buffer.write(b'!')
+sys.stdout.buffer.flush()
+`;
+
+function pipeFd(stream: unknown, role: string): number {
+  const fd = (stream as { _handle?: { fd?: number } } | null)?._handle?.fd;
+  if (typeof fd !== 'number' || fd < 0) throw new Error(`The ${role} token lock helper did not stay attached.`);
+  return fd;
 }
 
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+function readLockMark(fd: number, role: string): string {
+  const buf = Buffer.alloc(1);
+  const start = Date.now();
+  for (;;) {
+    try {
+      const n = readSync(fd, buf, 0, 1, null);
+      if (n === 1) return buf.toString();
+      if (n === 0) throw new Error(`The ${role} token lock helper closed its pipe.`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
+    }
+    if (Date.now() - start > 3000) throw new Error(`The ${role} token lock was not released.`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
   }
 }
 
 function withRoleLock<T>(dir: string, role: string, fn: () => T): T {
-  const lock = path.join(dir, `${role}.lock`);
-  const start = Date.now();
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      writeFileSync(path.join(lock, 'pid'), `${process.pid}\n`, { mode: 0o600 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const owner = lockPid(lock);
-      let abandoned = owner > 0 && !pidAlive(owner);
-      if (!abandoned && owner === 0) {
-        try {
-          abandoned = Date.now() - statSync(lock).mtimeMs > 2000 && lockPid(lock) === 0;
-        } catch {
-          abandoned = false;
-        }
-      }
-      if (abandoned) {
-        rmSync(lock, { recursive: true, force: true });
-        continue;
-      }
-      if (Date.now() - start > 3000) throw new Error(`The ${role} token lock was not released.`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-    }
-  }
+  const lock = path.join(dir, `${role}.token.lock`);
+  const child: ChildProcess = spawn('python3', ['-c', ROLE_LOCK_PY, lock], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.unref();
+  child.on('error', () => undefined);
+  child.stdin?.on('error', () => undefined);
+  child.stdout?.on('error', () => undefined);
+  const outFd = pipeFd(child.stdout, role);
+  const inFd = pipeFd(child.stdin, role);
+  let held = false;
   try {
+    if (readLockMark(outFd, role) !== '.') throw new Error(`The ${role} token lock helper failed.`);
+    held = true;
     return fn();
   } finally {
-    if (lockPid(lock) === process.pid) rmSync(lock, { recursive: true, force: true });
+    try { closeSync(inFd); } catch { /* the helper already exited */ }
+    if (held) {
+      try { readLockMark(outFd, role); } catch { child.kill(); }
+    } else {
+      child.kill();
+    }
   }
 }
 
