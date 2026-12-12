@@ -60,7 +60,11 @@ function release(db: Database.Database, holder: string): void {
   db.prepare('DELETE FROM llm_lock WHERE id = 1 AND holder = ?').run(holder);
 }
 
-export async function completeLlm(config: LlmConfig, messages: LlmMessage[], options?: { numThread?: number; numCtx?: number }): Promise<LlmResult> {
+export function tokenBudget(role: 'light' | 'plan'): number {
+  return role === 'plan' ? 320 : 160;
+}
+
+export async function completeLlm(config: LlmConfig, messages: LlmMessage[], options?: { numThread?: number; numCtx?: number; numPredict?: number }): Promise<LlmResult> {
   const started = Date.now();
   const text = config.provider === 'mock'
     ? mockText(messages)
@@ -135,8 +139,8 @@ function mockText(messages: LlmMessage[]): string {
   });
 }
 
-async function ollamaText(config: LlmConfig, messages: LlmMessage[], options?: { numThread?: number; numCtx?: number }): Promise<string> {
-  const tuning: Record<string, number> = { temperature: 0.4, num_predict: 700 };
+async function ollamaText(config: LlmConfig, messages: LlmMessage[], options?: { numThread?: number; numCtx?: number; numPredict?: number }): Promise<string> {
+  const tuning: Record<string, number> = { temperature: 0.4, num_predict: options?.numPredict && options.numPredict > 0 ? options.numPredict : 192 };
   if (options?.numThread) tuning.num_thread = options.numThread;
   if (options?.numCtx) tuning.num_ctx = options.numCtx;
   const response = await fetch(new URL('/api/chat', config.baseUrl), {

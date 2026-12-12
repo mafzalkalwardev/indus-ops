@@ -72,6 +72,7 @@ export async function reportJobResult(
   status: 'done' | 'error' | 'retry',
   error: string,
   retries: number,
+  evidence = '',
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
   const orchestration = job.payload.orchestration;
@@ -84,7 +85,7 @@ export async function reportJobResult(
   const response = await fetchImpl(new URL('/api/internal/dispatches/result', hub), {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ idempotencyKey, jobId: job.id, status, error: error.slice(0, 500), retries }),
+    body: JSON.stringify({ idempotencyKey, jobId: job.id, status, error: error.slice(0, 500), retries, evidence: evidence.slice(0, 500) }),
     signal: AbortSignal.timeout(3000),
   });
   if (!response.ok) throw new Error(`Hub rejected the job result (${response.status}).`);

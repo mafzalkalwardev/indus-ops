@@ -120,8 +120,8 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
     const memories = ctx.recall ? await ctx.recall(goals || 'fleet goals') : [];
     const memoryLines = memories.map((item) => `${item.source}: ${item.title} — ${item.body}`).join('\n');
     const reply = await ctx.llm(
-      `You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason, dependsOn}. dependsOn is an array of earlier action indexes. You may only use tasks from this menu:\n${catalogMenu(menuBots)}\nA task that is not on the menu is rejected. Never choose publish, send, deploy, approve, or restore. Do not include shell commands.`,
-      `Goals:\n${goals}\n\nFleet:\n${snapshots.join('\n')}\n\nRecent events:\n${events}\n\nRemembered notes:\n${memoryLines || 'none'}\n\nWrite the daily plan.`,
+      `You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason, dependsOn}. dependsOn is an array of earlier action indexes. You may only propose tasks from this menu:\n${catalogMenu(menuBots)}\nA task that is not on the menu is rejected. Never say that mail, a post, a deploy, a restore, or a log review has already happened. Never choose publish, send, deploy, approve, or restore.`,
+      `Goals:\n${goals.slice(0, 500)}\n\nFleet:\n${snapshots.join('\n').slice(0, 800)}\n\nRecent events:\n${events.slice(0, 400)}\n\nRemembered notes:\n${(memoryLines || 'none').slice(0, 600)}\n\nWrite the daily plan.`,
       'plan',
     );
     parsed = extractJson(reply.text);

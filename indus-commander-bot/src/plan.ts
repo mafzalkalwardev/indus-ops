@@ -1,4 +1,4 @@
-import { sanitizePlan, type PlanAction } from '@indus/bot-core';
+import { sanitizePlan, scrubClaims, type PlanAction } from '@indus/bot-core';
 
 export const ALLOWED: Record<string, string[]> = {
   monitor: ['check', 'instruct'],
@@ -33,7 +33,7 @@ export function fallbackPlan(known: string[]): PlanAction[] {
 
 export function preparePlan(raw: unknown, known: string[], allowed: Record<string, string[]> = ALLOWED): { accepted: PlanAction[]; rejected: { action: PlanAction; reason: string }[]; reasoning: string } {
   const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-  const reasoning = String(record.reasoning || 'The model did not explain itself, so the safe fallback is in charge.');
+  const reasoning = scrubClaims(String(record.reasoning || 'The model did not explain itself, so the safe fallback is in charge.')).text;
   const actions = Array.isArray(record.actions) ? record.actions as PlanAction[] : [];
   const knownAllowed = Object.fromEntries(Object.entries(allowed).filter(([bot]) => known.includes(bot) || bot === 'commander'));
   const filtered = sanitizePlan(actions, knownAllowed);

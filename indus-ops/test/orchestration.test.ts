@@ -100,7 +100,7 @@ it('reclaims a dispatch that was claimed when the hub stopped', async () => {
   const recovered = await recoverOrchestration(db, post, { paused: false, schedulerAvailable: true, now });
   expect(post.calls).toBe(1);
   expect(recovered.queued).toBe(1);
-  expect(recordDispatchResult(db, { idempotencyKey: (db.prepare(`SELECT idempotency_key FROM dispatches`).get() as { idempotency_key: string }).idempotency_key, jobId: 15, status: 'done' }).ok).toBe(true);
+  expect(recordDispatchResult(db, { idempotencyKey: (db.prepare(`SELECT idempotency_key FROM dispatches`).get() as { idempotency_key: string }).idempotency_key, jobId: 15, status: 'done', evidence: 'CRM sync drafted a note. Nothing was sent.' }).ok).toBe(true);
   expect((db.prepare(`SELECT status FROM workflows`).get() as { status: string }).status).toBe('done');
 });
 

@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { decryptString, encryptString, loadKey, safeEqual, verifySso, type SsoUser } from './crypto';
 import { llmConfig, loopbackHost, smtpConfig, type LlmConfig, type SmtpConfig } from './env';
 import { bearer } from './http';
-import { completeLlm, llmHealth, withLlmLock } from './llm';
+import { completeLlm, llmHealth, tokenBudget, withLlmLock } from './llm';
 import type { FieldSpec } from './protocol';
 import { catalogFor } from './catalog';
 import { cachedCompletion, contextBudget, fitContext, kvCacheMode, llamaCppBody, selectBackend, storeCompletion, threadBudget } from './inference';
@@ -309,7 +309,7 @@ export function createBotService(opts: BotOptions) {
             return { text, model, durationMs: Date.now() - started };
           } catch { /* Ollama remains the fallback. */ }
         }
-        const result = await completeLlm({ ...config, model }, fitted.messages, { numThread: threads, numCtx: ctxTokens });
+        const result = await completeLlm({ ...config, model }, fitted.messages, { numThread: threads, numCtx: ctxTokens, numPredict: tokenBudget(role === 'plan' ? 'plan' : 'light') });
         if (env.INDUS_SEMANTIC_CACHE === '1') storeCompletion(opts.id, model, cachePrompt, result.text);
         return result;
       }),

@@ -249,6 +249,7 @@ app.post('/api/internal/dispatches/result', async (req, res) => {
     status,
     error: String(req.body?.error || ''),
     retries: Number(req.body?.retries || 0),
+    evidence: String(req.body?.evidence || ''),
   });
   if (!result.ok) return res.status(404).json(result);
   if (result.workflowId && status === 'done' && opsFlag(db, 'emergency') !== '1') {

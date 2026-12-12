@@ -33,9 +33,20 @@ Working tree at the start of this branch was clean. All 21 workspace test suites
 - `5acc6eb` Add shared memory, a local model router, and the missions board.
 - Earlier on this branch: `470494f`, `4ea9883`.
 
+## Operator benchmark, not re-run here
+
+Reported from the Oracle ARM64 VPS (4 cores, 23 GiB usable RAM, 16 GiB available, 21 GB free disk, no GPU, no swap):
+
+| Model | Speed | Total time | Tokens | Load | Peak RAM | Quality |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen2.5:3B | 13.36 tokens/sec | 13.15 s | 154 | not separated | not measured | no fabrication reported |
+| Qwen2.5:7B | 6.18 tokens/sec | 50.28 s | 233 | 8.6 s cold | not measured | failed: claimed emails were sent and server logs were being reviewed |
+
+These figures are stored in `indus-bot-core/src/reported-runs.ts`. This workspace did not repeat the run. Cold and warm were not both measured, and peak RAM was not measured, so the acceptance gate stays closed. Qwen2.5:3B remains the production default. Generated replies are capped at 160 tokens for specialist calls and 320 for plans, down from 700. That cap is not a measured speedup.
+
 ## Tests
 
-`npm test` passed for all 21 workspaces after `5acc6eb`. `tsc` is clean except the two pre-existing `service.ts` errors. No browser run against https://ops.induswebagency.com was done. The 7B model was not downloaded or benchmarked here.
+`npm test` passed for all 21 workspaces after the inference manager. `tsc` is clean except the two pre-existing `service.ts` errors. No browser run against https://ops.induswebagency.com was done.
 
 ## Not done
 

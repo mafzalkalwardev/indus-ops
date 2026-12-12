@@ -18,7 +18,7 @@ it('holds the backup drill until the security audit finishes', async () => {
   const steps = db.prepare(`SELECT task, status FROM dispatches ORDER BY step_index`).all() as { task: string; status: string }[];
   expect(steps).toEqual([{ task: 'audit', status: 'queued' }, { task: 'drill', status: 'waiting' }]);
   const key = (db.prepare(`SELECT idempotency_key FROM dispatches WHERE task = 'audit'`).get() as { idempotency_key: string }).idempotency_key;
-  expect(recordDispatchResult(db, { idempotencyKey: key, jobId: 1, status: 'done' }).ok).toBe(true);
+  expect(recordDispatchResult(db, { idempotencyKey: key, jobId: 1, status: 'done', evidence: 'Audit read the host. No changes were applied.' }).ok).toBe(true);
   await flushDispatches(db, post, new Date());
   expect(calls).toBe(2);
   expect((db.prepare(`SELECT status FROM dispatches WHERE task = 'drill'`).get() as { status: string }).status).toBe('queued');

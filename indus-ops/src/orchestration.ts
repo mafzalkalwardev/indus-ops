@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { catalogFor, reactionsFor, screenEvent } from '@indus/bot-core';
+import { catalogFor, reactionsFor, screenEvent, verifyEvidence } from '@indus/bot-core';
 
 type Sqlite = InstanceType<typeof Database>;
 
@@ -87,6 +87,7 @@ export function ensureOrchestration(db: Sqlite): void {
       scheduler_job_id INTEGER,
       attempts INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
+      evidence TEXT,
       next_attempt_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -114,6 +115,10 @@ export function ensureOrchestration(db: Sqlite): void {
   const dispatchColumns = db.prepare(`PRAGMA table_info(dispatches)`).all() as { name: string }[];
   if (dispatchColumns.length && !dispatchColumns.some((column) => column.name === 'depends_json')) {
     db.exec(`ALTER TABLE dispatches ADD COLUMN depends_json TEXT NOT NULL DEFAULT '[]';`);
+  }
+  const evidenceColumns = db.prepare(`PRAGMA table_info(dispatches)`).all() as { name: string }[];
+  if (evidenceColumns.length && !evidenceColumns.some((column) => column.name === 'evidence')) {
+    db.exec(`ALTER TABLE dispatches ADD COLUMN evidence TEXT;`);
   }
 }
 
@@ -146,6 +151,7 @@ function rollup(db: Sqlite, workflowId: number, now: string): void {
   else if (statuses.every((item) => item === 'done')) status = 'done';
   else if (statuses.every((item) => item === 'held')) status = 'held';
   else if (statuses.every((item) => item === 'failed')) status = 'failed';
+  else if (statuses.some((item) => item === 'unverified')) status = 'unverified';
   else if (statuses.every((item) => item === 'queued' || item === 'done')) status = 'queued';
   else if (statuses.some((item) => item === 'failed') && statuses.every((item) => item === 'failed' || item === 'done' || item === 'queued')) status = 'partial';
   else if (statuses.some((item) => item === 'held')) status = 'held';
@@ -357,7 +363,7 @@ export async function recoverOrchestration(db: Sqlite, postJob: JobPoster, optio
   return flushed;
 }
 
-export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string; jobId?: number; status: 'done' | 'error' | 'retry'; error?: string; retries?: number }): { ok: true; workflowId: number } | { ok: false; error: string } {
+export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string; jobId?: number; status: 'done' | 'error' | 'retry'; error?: string; retries?: number; evidence?: string }): { ok: true; workflowId: number; verified: boolean } | { ok: false; error: string } {
   ensureOrchestration(db);
   const row = db.prepare(`SELECT id, workflow_id, attempts, scheduler_job_id FROM dispatches WHERE idempotency_key = ?`).get(input.idempotencyKey) as {
     id: number; workflow_id: number; attempts: number; scheduler_job_id: number | null;
@@ -365,8 +371,17 @@ export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string
   if (!row) return { ok: false, error: 'Unknown dispatch.' };
   const now = new Date().toISOString();
   const jobId = input.jobId || row.scheduler_job_id;
+  let verified = false;
   if (input.status === 'done') {
-    db.prepare(`UPDATE dispatches SET status = 'done', scheduler_job_id = ?, last_error = NULL, updated_at = ? WHERE id = ?`).run(jobId, now, row.id);
+    const verdict = verifyEvidence(input.evidence);
+    if (verdict.ok) {
+      verified = true;
+      db.prepare(`UPDATE dispatches SET status = 'done', scheduler_job_id = ?, last_error = NULL, evidence = ?, updated_at = ? WHERE id = ?`).run(jobId, verdict.text, now, row.id);
+      writeAudit(db, 'scheduler', 'verified', input.idempotencyKey, verdict.text);
+    } else {
+      db.prepare(`UPDATE dispatches SET status = 'unverified', scheduler_job_id = ?, last_error = ?, evidence = NULL, updated_at = ? WHERE id = ?`).run(jobId, verdict.reason, now, row.id);
+      writeAudit(db, 'scheduler', 'unverified', input.idempotencyKey, verdict.reason);
+    }
   } else if (input.status === 'retry') {
     db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, last_error = ?, attempts = ?, updated_at = ? WHERE id = ?`)
       .run(jobId, input.error || 'The job will be tried again.', Math.max(row.attempts, input.retries || 0), now, row.id);
@@ -376,7 +391,7 @@ export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string
   }
   rollup(db, row.workflow_id, now);
   unblockWorkflow(db, row.workflow_id, new Date(now));
-  return { ok: true, workflowId: row.workflow_id };
+  return { ok: true, workflowId: row.workflow_id, verified };
 }
 
 export function recentTrace(db: Sqlite, limit = 8): {

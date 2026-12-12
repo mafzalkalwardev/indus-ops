@@ -334,6 +334,8 @@ export type BenchmarkObservation = {
   expectJson: boolean;
   expectedTool: string | null;
   checklist: string[];
+  phase?: 'cold' | 'warm';
+  loadMs?: number | null;
 };
 
 export type BenchmarkReport = {
@@ -347,6 +349,8 @@ export type BenchmarkReport = {
   jsonValid: boolean | null;
   toolCallAccurate: boolean | null;
   reasoningChecklist: { passed: number; total: number } | null;
+  phase: 'cold' | 'warm' | 'unseparated';
+  loadMs: number | null;
   note: string;
 };
 
@@ -383,7 +387,9 @@ export function scoreBenchmark(observation: BenchmarkObservation): BenchmarkRepo
     jsonValid,
     toolCallAccurate,
     reasoningChecklist,
-    note: measured ? 'Computed from this run. It is not a published model score.' : 'This run did not include token counts, so speed is not reported.',
+    phase: observation.phase || 'unseparated',
+    loadMs: observation.loadMs ?? null,
+    note: measured ? 'Computed from this run. Cold and warm are reported separately and are not a published model score.' : 'This run did not include token counts, so speed is not reported.',
   };
 }
 

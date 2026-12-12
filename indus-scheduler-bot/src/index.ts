@@ -141,7 +141,7 @@ async function runJob(db: BotDeps['db'], job: SchedJob, baseUrl: string, env: No
     db.prepare(`UPDATE sched_jobs SET status = ?, retries = 0, next_run = ?, last_error = NULL WHERE id = ?`)
       .run(job.kind === 'once' ? 'done' : 'scheduled', next, job.id);
     log('info', `${job.botId} ${job.task} finished. ${body.summary || ''}`);
-    await reportJobResult(env, job, 'done', '', 0).catch((reportError: unknown) => {
+    await reportJobResult(env, job, 'done', '', 0, String(body.summary || '')).catch((reportError: unknown) => {
       log('warn', `Could not record ${job.botId} ${job.task} on the hub: ${reportError instanceof Error ? reportError.message : reportError}`);
     });
   } catch (error) {
