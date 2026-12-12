@@ -38,12 +38,19 @@ def copy_entry(src, dirfd, name):
             data = source.read()
         out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode, dir_fd=dirfd)
         try:
-            os.write(out, data)
+            view = memoryview(data)
+            while view:
+                wrote = os.write(out, view)
+                if wrote <= 0:
+                    raise SystemExit(f"Short write while copying {src}.")
+                view = view[wrote:]
+            os.fchown(out, info.st_uid, info.st_gid)
         finally:
             os.close(out)
         return
     if stat.S_ISDIR(info.st_mode):
         os.mkdir(name, mode, dir_fd=dirfd)
+        os.chown(name, info.st_uid, info.st_gid, dir_fd=dirfd, follow_symlinks=False)
         sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd)
         try:
             for entry in os.listdir(src):

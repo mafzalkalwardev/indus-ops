@@ -51,4 +51,12 @@ if sudo -n true; then
   sudo umount "${mnt}"
   rmdir "${mnt}"
   echo "A cross-device place kept the new tree on the destination filesystem."
+  mkdir -p "${work}/owned-dest"
+  printf 'owned\n' > "${work}/owned-src"
+  sudo chown nobody:nogroup "${work}/owned-src" 2>/dev/null || sudo chown nobody:nobody "${work}/owned-src"
+  owner="$(stat -c '%u:%g' "${work}/owned-src")"
+  sudo python3 "${SCRIPT_DIR}/place-nofollow.py" "${work}/owned-dest" file "${work}/owned-src"
+  [[ "$(stat -c '%u:%g' "${work}/owned-dest/file")" == "${owner}" ]]
+  [[ "$(cat "${work}/owned-dest/file")" == "owned" ]]
+  echo "The placed file kept the source owner ${owner}."
 fi
