@@ -4,7 +4,7 @@ export { encryptString, decryptString, loadKey, signSso, verifySso, safeEqual } 
 export { llmConfig, smtpConfig, loopbackHost } from './env';
 export type { LlmConfig, SmtpConfig } from './env';
 export { completeLlm, withLlmLock, llmHealth } from './llm';
-export { clip, extractJson, asString, asNumber, asBool, asList, fetchText, execCommand, sendMail, bearer } from './http';
+export { clip, extractJson, asString, asNumber, asBool, asList, fetchText, execCommand, sendMail, assertPlainRecipient, bearer } from './http';
 export { chooseModel, fallbackModel, parseInstalled, modelInstalled, INFERENCE_CONCURRENCY } from './models';
 export { unsupportedClaims, scrubClaims, verifyEvidence } from './claims';
 export { acceptanceGate, OPERATOR_VPS_RUNS } from './reported-runs';

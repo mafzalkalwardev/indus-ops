@@ -8,7 +8,7 @@ const pkgs = [
   ['indus-commander-bot', '@indus/commander-bot', 41749, 'Morning planner. It cannot approve public work.', []],
   ['indus-monitor-bot', '@indus/monitor-bot', 41741, 'Uptime, TLS, and host health.', []],
   ['indus-seo-bot', '@indus/seo-bot', 41742, 'Sitemaps, metadata, IndexNow, and draft briefs.', ['cheerio']],
-  ['indus-mailforge-bot', '@indus/mailforge-bot', 41743, 'MailForge stats, list cleaning, campaign drafts.', ['mongodb']],
+  ['indus-mailforge-bot', '@indus/mailforge-bot', 41743, 'MailForge stats, list cleaning, campaign drafts.', []],
   ['indus-inquiries-bot', '@indus/inquiries-bot', 41744, 'IMAP and contact-form drafts. Sends only after approval.', ['imapflow', 'mailparser']],
   ['indus-leads-bot', '@indus/leads-bot', 41745, 'Public job leads and proposal drafts.', []],
   ['indus-reports-bot', '@indus/reports-bot', 41746, 'Daily digest across the fleet.', []],

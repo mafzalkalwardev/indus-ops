@@ -28,9 +28,16 @@
     "indus-competitor-bot",
     "indus-analytics-bot"
   ],
+  "dependencies": {
+    "tsx": "^4.19.3"
+  },
   "devDependencies": {
     "playwright-core": "^1.49.0"
   },
   "description": "Self-hosted operations fleet for INDUS Web Agency. One hub, a local model, and a bot per job, with approval before anything public.",
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "css-what": "8.1.0",
+    "nodemailer": "10.6.6"
+  }
 }

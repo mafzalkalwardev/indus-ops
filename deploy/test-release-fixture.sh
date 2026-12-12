@@ -32,6 +32,7 @@ done
 cat > "${SRC}/package.json" <<'EOF'
 { "name": "indus-release-fixture", "private": true, "scripts": { "test": "node -e \"process.exit(0)\"" } }
 EOF
+(cd "${SRC}" && npm install --package-lock-only --ignore-scripts)
 printf 'new-code\n' > "${SRC}/version.txt"
 mkdir -p "${SRC}/deploy"
 cp "${ROOT}/deploy/release-rc1.sh" "${SRC}/deploy/release-rc1.sh"
@@ -40,9 +41,17 @@ git -C "${SRC}" config user.email "release@example.com"
 git -C "${SRC}" config user.name "Release fixture"
 git -C "${SRC}" add .
 git -C "${SRC}" commit -q -m "fixture"
-git -C "${SRC}" tag v2.0.0-rc2
+git -C "${SRC}" tag v2.0.0-rc3
 
 export INDUS_FIXTURE=1 INDUS_DEST="${DEST}" INDUS_SRC="${SRC}" INDUS_BACKUP_ROOT="${BACKUP}" INDUS_HEALTH_DIR="${WORK}/health"
+set +e
+INDUS_FAIL_AFTER_SNAPSHOT=1 bash "${ROOT}/deploy/release-rc1.sh" --apply
+fail=$?
+set -e
+[[ "${fail}" -ne 0 ]]
+[[ "$(cat "${DEST}/version.txt")" == "old-code" ]]
+[[ "$(cat "${DEST}/shared/llm.sqlite")" == "live-lock" ]]
+[[ ! -f "${DEST}/.stopped-units" ]]
 bash "${ROOT}/deploy/release-rc1.sh"
 bash "${ROOT}/deploy/release-rc1.sh" --apply --restart
 
@@ -53,7 +62,7 @@ bash "${ROOT}/deploy/release-rc1.sh" --apply --restart
 [[ -d "${DEST}/node_modules" ]]
 [[ ! -f "${DEST}/.stopped-units" ]]
 
-stamp="$(find "${BACKUP}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')"
+stamp="$(find "${BACKUP}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | tail -1)"
 [[ -n "${stamp}" ]]
 [[ "$(stat -c '%a' "${BACKUP}")" == "700" ]]
 [[ "$(stat -c '%a' "${BACKUP}/${stamp}")" == "700" ]]

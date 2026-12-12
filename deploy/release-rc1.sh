@@ -6,11 +6,12 @@ set -euo pipefail
 DEST="${INDUS_DEST:-/opt/indus}"
 SRC="${INDUS_SRC:-}"
 BACKUP_ROOT="${INDUS_BACKUP_ROOT:-/var/backups/indus-ops}"
-RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc2}"
+RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc3}"
 APPLY=0
 RESTART=0
 ROLLBACK=""
 ROLLBACK_DATA=0
+VERIFY_ONLY=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -18,6 +19,7 @@ while [[ $# -gt 0 ]]; do
     --restart) RESTART=1 ;;
     --rollback) ROLLBACK="${2:-}"; shift ;;
     --rollback-data) ROLLBACK_DATA=1 ;;
+    --verify-only) VERIFY_ONLY="${2:-}"; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -84,22 +86,57 @@ lock_backup() {
 }
 
 verify_archive() {
-  local dir="$1"
-  sha256sum -c "${dir}/install.tgz.sha256"
-  tar -tzf "${dir}/install.tgz" >/dev/null
-  tar -tzf "${dir}/install.tgz" | grep -E -q '(^|/)\.env$'
-  tar -tzf "${dir}/install.tgz" | grep -E -q '(^|/)shared/'
-  tar -tzf "${dir}/install.tgz" | grep -E -q 'node_modules/'
+  local dir="$1" list status
+  list="$(mktemp)"
+  chmod 600 "${list}"
+  if ! sha256sum -c "${dir}/install.tgz.sha256"; then
+    rm -f "${list}"
+    echo "Backup checksum did not match." >&2
+    return 1
+  fi
+  # Write the full listing first. Piping tar into grep -q closes the pipe early
+  # and tar exits 141 under pipefail even when the archive is valid.
+  tar -tzf "${dir}/install.tgz" > "${list}"
+  status=$?
+  if [[ "${status}" -ne 0 ]]; then
+    rm -f "${list}"
+    echo "Backup archive could not be listed (exit ${status})." >&2
+    return 1
+  fi
+  local missing=0
+  grep -E -q '(^|/)\.env$' "${list}" || missing=1
+  grep -E -q '(^|/)shared/' "${list}" || missing=1
+  grep -E -q 'shared/llm\.sqlite' "${list}" || missing=1
+  grep -E -q 'node_modules/' "${list}" || missing=1
+  grep -E -q '(^|/)data/' "${list}" || missing=1
+  rm -f "${list}"
+  if [[ "${missing}" -ne 0 ]]; then
+    echo "Backup is missing .env, shared/llm.sqlite, node_modules, or data." >&2
+    return 1
+  fi
+  return 0
 }
 
 snapshot_install() {
   local dir="$1"
-  mkdir -p "${dir}"
+  if ! mkdir -p "${dir}"; then
+    echo "Could not create ${dir}." >&2
+    return 1
+  fi
   lock_backup "${dir}"
-  tar -C "${DEST}" -czf "${dir}/install.tgz" .
-  sha256sum "${dir}/install.tgz" > "${dir}/install.tgz.sha256"
+  if ! tar -C "${DEST}" -czf "${dir}/install.tgz" .; then
+    echo "Could not write the backup archive." >&2
+    return 1
+  fi
+  if ! sha256sum "${dir}/install.tgz" > "${dir}/install.tgz.sha256"; then
+    echo "Could not write the backup checksum." >&2
+    return 1
+  fi
   lock_backup "${dir}"
-  verify_archive "${dir}"
+  if ! verify_archive "${dir}"; then
+    return 1
+  fi
+  return 0
 }
 
 health_one() {
@@ -109,7 +146,14 @@ health_one() {
     return 0
   fi
   systemctl is-active --quiet "${name}.service" || return 1
-  curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null || return 1
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if curl --max-time 3 --retry 0 -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
 }
 
 health_all() {
@@ -150,6 +194,14 @@ restore_code() {
   fi
   rm -rf "${tmp}"
 }
+
+if [[ -n "${VERIFY_ONLY}" ]]; then
+  if ! verify_archive "${VERIFY_ONLY}"; then
+    exit 1
+  fi
+  echo "Archive verified."
+  exit 0
+fi
 
 if [[ -n "${ROLLBACK}" ]]; then
   ARCHIVE="${BACKUP_ROOT}/${ROLLBACK}/install.tgz"
@@ -235,10 +287,22 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "${STAGE}"' EXIT
 rsync -a --exclude data --exclude shared --exclude .env --exclude .git "${SRC}/" "${STAGE}/"
 echo "Installing and testing the release before production is stopped."
-if fixture; then
-  (cd "${STAGE}" && npm install && npm test)
-else
-  (cd "${STAGE}" && npm install && npm test)
+if ! (cd "${STAGE}" && npm ci && npm test); then
+  echo "The staged release failed install or tests. Production was not stopped." >&2
+  exit 1
+fi
+if ! (cd "${STAGE}" && npm prune --omit=dev); then
+  echo "Could not drop development packages from the staged install. Production was not stopped." >&2
+  exit 1
+fi
+
+LOCK_FILE="${BACKUP_ROOT}/deploy.lock"
+mkdir -p "${BACKUP_ROOT}"
+chmod 700 "${BACKUP_ROOT}"
+exec 9>"${LOCK_FILE}"
+if ! flock -n 9; then
+  echo "Another INDUS upgrade holds ${LOCK_FILE}." >&2
+  exit 1
 fi
 
 echo "Stopping the 20 INDUS services."
@@ -257,18 +321,39 @@ if ! snapshot_install "${BACKUP}"; then
   exit 1
 fi
 echo "Backup verified: ${BACKUP}"
+echo "Rollback without replacing newer data: sudo INDUS_SRC=${SRC} bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
 
-rsync -a --checksum --delete \
+recover_copy() {
+  echo "Copy failed. Restoring the code and dependencies from ${STAMP}, then starting services." >&2
+  restore_code "${BACKUP}/install.tgz" || true
+  start_units || true
+  exit 1
+}
+
+if [[ "${INDUS_FAIL_AFTER_SNAPSHOT:-}" == "1" ]]; then
+  echo "Simulated copy failure after the verified snapshot." >&2
+  recover_copy
+fi
+
+if ! rsync -a --checksum --delete \
   --exclude node_modules \
   --exclude data \
   --exclude shared \
   --exclude .env \
   --exclude .git \
-  "${STAGE}/" "${DEST}/"
-rm -rf "${DEST}/node_modules"
-mkdir -p "${DEST}/node_modules"
+  "${STAGE}/" "${DEST}/"; then
+  recover_copy
+fi
+if ! rm -rf "${DEST}/node_modules"; then
+  recover_copy
+fi
+if ! mkdir -p "${DEST}/node_modules"; then
+  recover_copy
+fi
 if [[ -d "${STAGE}/node_modules" ]]; then
-  rsync -a "${STAGE}/node_modules/" "${DEST}/node_modules/"
+  if ! rsync -a "${STAGE}/node_modules/" "${DEST}/node_modules/"; then
+    recover_copy
+  fi
 fi
 if [[ "$(id -u)" -eq 0 ]]; then
   owner="$(stat -c '%u:%g' "${DEST}/.env")"
