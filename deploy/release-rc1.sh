@@ -295,6 +295,11 @@ restore_code() {
     rm -rf "${tmp}"
     return 1
   fi
+  if [[ "${INDUS_FAIL_RESTORE:-}" == "1" ]]; then
+    rm -rf "${tmp}"
+    echo "Simulated restore failure after the files were copied." >&2
+    return 1
+  fi
   if ! fixture && ! verify_dependencies "${DEST}"; then
     rm -rf "${tmp}"
     echo "Restored dependencies are missing internal files." >&2
@@ -317,6 +322,15 @@ restore_code() {
   rm -rf "${tmp}"
 }
 
+# The fleet was already stopped. A failed restore must still start it again.
+# The exit status stays nonzero so the operator knows the restore did not verify.
+abort_with_services() {
+  echo "$1" >&2
+  echo "Starting the 20 services again so they are not left stopped." >&2
+  start_units || true
+  exit 1
+}
+
 if [[ -n "${VERIFY_ONLY}" ]]; then
   if ! verify_archive "${VERIFY_ONLY}"; then
     exit 1
@@ -331,8 +345,7 @@ if [[ -n "${ROLLBACK}" ]]; then
   verify_archive "${BACKUP_ROOT}/${ROLLBACK}"
   stop_units
   if ! restore_code "${ARCHIVE}"; then
-    echo "Rollback could not restore a complete dependency tree." >&2
-    exit 1
+    abort_with_services "Rollback could not restore a complete dependency tree."
   fi
   start_units
   if ! health_all; then
@@ -463,8 +476,7 @@ echo "Rollback without replacing newer data: sudo INDUS_SRC=${SRC} bash ${SRC}/d
 recover_copy() {
   echo "Copy failed. Restoring the code and dependencies from ${STAMP}, then starting services." >&2
   if ! restore_code "${BACKUP}/install.tgz"; then
-    echo "Could not restore a complete dependency tree." >&2
-    exit 1
+    abort_with_services "Could not restore a complete dependency tree."
   fi
   start_units || true
   exit 1
@@ -515,8 +527,7 @@ if ! health_all; then
   echo "A service failed its health check. Restoring code and dependencies, then starting again." >&2
   stop_units || true
   if ! restore_code "${BACKUP}/install.tgz"; then
-    echo "Could not restore a complete dependency tree." >&2
-    exit 1
+    abort_with_services "Could not restore a complete dependency tree."
   fi
   start_units || true
   if ! health_all; then

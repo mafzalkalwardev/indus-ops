@@ -117,6 +117,14 @@ node -e "require(process.argv[1])" "${DEST}/node_modules/nodemailer/lib/nodemail
 [[ "$(node -e "process.stdout.write(require(process.argv[1]).marker)" "${DEST}/node_modules/nodemailer/lib/shared/index.js")" == "legacy-shared" ]]
 [[ "$(cat "${DEST}/node_modules/legacy-dep/data/row.js")" == "dep-data" ]]
 
+set +e
+INDUS_FAIL_RESTORE=1 bash "${ROOT}/deploy/release-rc1.sh" --rollback "${stamp}"
+code=$?
+set -e
+[[ "${code}" -ne 0 ]]
+[[ ! -f "${DEST}/.stopped-units" ]]
+[[ "$(cat "${DEST}/version.txt")" == "old-code" ]]
+
 rm -f "${WORK}/health/indus-ops"
 set +e
 bash "${ROOT}/deploy/release-rc1.sh" --rollback "${stamp}"
