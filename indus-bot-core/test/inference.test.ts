@@ -121,6 +121,13 @@ it('refuses LFM2.5 and GPU engines until their gates pass', () => {
   );
   expect(opened.allowed).toBe(false);
   expect(opened.reason).toContain('MB free');
+  const unread = activationDecision(
+    { id: 'LiquidAI/LFM2.5-24B-A2B-GGUF', kind: 'moe', format: 'gguf', totalParamsB: 24, activeParamsB: 2, experts: 64, expertsPerToken: 4, contextMax: 131072, fileGb: 9.5, license: 'LFM Open License v1.0', activation: 'experimental' },
+    { ...hardware, memoryMb: null, disk: null },
+    { INDUS_ALLOW_EXPERIMENTAL: '1', INDUS_LFM_COMMERCIAL_OK: '1', INDUS_LFM_GGUF: '/models/lfm.gguf', LLAMA_CPP_URL: 'http://127.0.0.1:8080' },
+  );
+  expect(unread.allowed).toBe(false);
+  expect(unread.reason).toContain('not measured');
   expect(engineFit('ninfer', hardware).usable).toBe(false);
   expect(engineFit('basalt', hardware).reason).toContain('Blackwell');
 });

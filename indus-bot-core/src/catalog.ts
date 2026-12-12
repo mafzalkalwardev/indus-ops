@@ -175,10 +175,22 @@ export const EVENT_TYPES: Record<string, EventRule> = {
   },
 };
 
+const RETRY_SPAN_MS = 30_000 + 120_000 + 600_000 + 1_800_000;
+
 export function eventIdFor(botId: string, name: string, payload: Record<string, unknown>, now: Date, bucketShift = 0): string {
   const rule = EVENT_TYPES[name];
   const bucket = Math.floor(now.getTime() / (rule?.cooldownMs || 60_000)) - bucketShift;
   return createHash('sha256').update(`${botId}|${name}|${JSON.stringify(payload)}|${bucket}`).digest('hex').slice(0, 32);
+}
+
+function sameEvent(botId: string, name: string, payload: Record<string, unknown>, now: Date, offered: string): string {
+  const cooldown = EVENT_TYPES[name]?.cooldownMs || 60_000;
+  const shifts = Math.ceil(RETRY_SPAN_MS / cooldown) + 1;
+  const current = eventIdFor(botId, name, payload, now, 0);
+  for (let shift = 0; shift <= shifts; shift += 1) {
+    if (offered === eventIdFor(botId, name, payload, now, shift)) return offered;
+  }
+  return current;
 }
 
 export type ScreenedEvent = {
@@ -213,10 +225,8 @@ export function screenEvent(input: {
   const payload = rule.payload(raw);
   if (!payload) return { ok: false, status: 400, error: `${name} needs its usual fields and nothing else is kept.` };
   const now = input.now || new Date();
-  const current = eventIdFor(botId, name, payload, now, 0);
-  const previous = eventIdFor(botId, name, payload, now, 1);
   const offered = typeof input.eventId === 'string' ? input.eventId : '';
-  const eventId = offered === current || offered === previous ? offered : current;
+  const eventId = sameEvent(botId, name, payload, now, offered);
   const dryRun = input.dryRun === true;
   const plan = reactionsFor(name);
   return {

@@ -66,3 +66,26 @@ it('cancels work that has not finished and refuses live events while stopped', a
   expect(blocked.status).toBe(409);
   expect(calls).toBe(0);
 });
+
+it('keeps a cancelled mission cancelled when the in-flight job reports back', async () => {
+  const db = new Database(':memory:');
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const mission = createMission(db, { title: 'Checks', actor: 'commander', actions: [{ botId: 'monitor', task: 'check', reason: 'Look.' }] }, now);
+  expect(mission.ok).toBe(true);
+  if (!mission.ok) return;
+  const flushing = flushDispatches(db, async () => {
+    await gate;
+    return { ok: true as const, jobId: 9 };
+  }, now, mission.workflowId);
+  expect((db.prepare(`SELECT status FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string }).status).toBe('dispatching');
+  expect(cancelWorkflow(db, mission.workflowId, 'owner', now).ok).toBe(true);
+  release();
+  await flushing;
+  const row = db.prepare(`SELECT status, idempotency_key FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string; idempotency_key: string };
+  expect(row.status).toBe('cancelled');
+  expect((db.prepare(`SELECT status FROM workflows WHERE id = ?`).get(mission.workflowId) as { status: string }).status).toBe('cancelled');
+  recordDispatchResult(db, { idempotencyKey: row.idempotency_key, jobId: 9, status: 'done', evidence: 'The check finished after cancel.' });
+  expect((db.prepare(`SELECT status FROM dispatches WHERE workflow_id = ?`).get(mission.workflowId) as { status: string }).status).toBe('cancelled');
+  expect((db.prepare(`SELECT status FROM workflows WHERE id = ?`).get(mission.workflowId) as { status: string }).status).toBe('cancelled');
+});

@@ -4,18 +4,30 @@ function sentences(text: string): string[] {
   return (text.match(SENTENCE) || []).map((part) => part.trim()).filter(Boolean);
 }
 
-function negated(sentence: string): boolean {
-  return /\b(not|no|none|never|without|wasn.t|weren.t|didn.t|cannot|can.t)\b/i.test(sentence);
+const NEGATION = /\b(not|no|none|never|without|wasn.t|weren.t|didn.t|cannot|can.t)\b/i;
+
+function clauses(sentence: string): string[] {
+  return sentence.split(/\s*(?:,|;|\band\b|\bbut\b|\bwhile\b|\balthough\b)\s*/i).map((part) => part.trim()).filter(Boolean);
+}
+
+function deniedBefore(clause: string, verb: RegExp): boolean {
+  const match = clause.match(verb);
+  if (!match || match.index === undefined) return false;
+  return NEGATION.test(clause.slice(0, match.index));
 }
 
 export function unsupportedClaims(text: string): string[] {
   const found: string[] = [];
+  const emailVerb = /\b(sent|delivered|replied)\b/i;
+  const logVerb = /\b(review(?:ing|ed)?|checked|reading)\b/i;
+  const shipVerb = /\b(deployed|restored|published|posted)\b/i;
   for (const sentence of sentences(text)) {
-    if (negated(sentence)) continue;
-    const email = /\b(e-?mails?|inbox)\b/i.test(sentence) && /\b(sent|delivered|replied)\b/i.test(sentence);
-    const logs = /\blogs?\b/i.test(sentence) && /\b(review(?:ing|ed)?|checked|reading)\b/i.test(sentence);
-    const shipped = /\b(deployed|restored|published|posted)\b/i.test(sentence);
-    if (email || logs || shipped) found.push(sentence);
+    for (const clause of clauses(sentence)) {
+      const email = /\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(clause) && !deniedBefore(clause, emailVerb);
+      const logs = /\blogs?\b/i.test(clause) && logVerb.test(clause) && !deniedBefore(clause, logVerb);
+      const shipped = shipVerb.test(clause) && !deniedBefore(clause, shipVerb);
+      if (email || logs || shipped) found.push(clause);
+    }
   }
   return found;
 }

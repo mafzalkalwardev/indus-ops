@@ -30,4 +30,13 @@ it('keeps only the fields an event is allowed to carry', () => {
   expect(screened.eventId).toBe(again);
   const later = screenEvent({ name: 'disk.high', botId: 'monitor', payload: { disk: 91.24 }, eventId: 'not-the-real-id', now });
   expect(later.ok && later.eventId).toBe(again);
+  const first = screenEvent({ name: 'inquiry.received', botId: 'inquiries', payload: { count: 2 }, now });
+  expect(first.ok).toBe(true);
+  if (!first.ok) return;
+  const retriedAt = new Date(now.getTime() + 30 * 60_000);
+  const retried = screenEvent({ name: 'inquiry.received', botId: 'inquiries', payload: { count: 2 }, eventId: first.eventId, now: retriedAt });
+  expect(retried.ok && retried.eventId).toBe(first.eventId);
+  const staleAt = new Date(now.getTime() + 80 * 60_000);
+  const stale = screenEvent({ name: 'inquiry.received', botId: 'inquiries', payload: { count: 2 }, eventId: first.eventId, now: staleAt });
+  expect(stale.ok && stale.eventId).toBe(eventIdFor('inquiries', 'inquiry.received', { count: 2 }, staleAt));
 });

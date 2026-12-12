@@ -144,6 +144,8 @@ function stamp(now: Date): string {
 }
 
 function rollup(db: Sqlite, workflowId: number, now: string): void {
+  const workflow = db.prepare(`SELECT status FROM workflows WHERE id = ?`).get(workflowId) as { status: string } | undefined;
+  if (workflow?.status === 'cancelled') return;
   const rows = db.prepare(`SELECT status FROM dispatches WHERE workflow_id = ?`).all(workflowId) as { status: string }[];
   const statuses = rows.map((row) => row.status);
   let status = 'skipped';
@@ -151,6 +153,7 @@ function rollup(db: Sqlite, workflowId: number, now: string): void {
   else if (statuses.every((item) => item === 'done')) status = 'done';
   else if (statuses.every((item) => item === 'held')) status = 'held';
   else if (statuses.every((item) => item === 'failed')) status = 'failed';
+  else if (statuses.every((item) => item === 'cancelled')) status = 'cancelled';
   else if (statuses.some((item) => item === 'unverified')) status = 'unverified';
   else if (statuses.every((item) => item === 'queued' || item === 'done')) status = 'queued';
   else if (statuses.some((item) => item === 'failed') && statuses.every((item) => item === 'failed' || item === 'done' || item === 'queued')) status = 'partial';
@@ -284,15 +287,16 @@ export async function flushDispatches(db: Sqlite, postJob: JobPoster, now = new 
       result = { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
     const attempts = row.attempts + 1;
+    const stillOurs = `WHERE id = ? AND status = 'dispatching'`;
     if (result.ok) {
-      db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, attempts = ?, last_error = NULL, updated_at = ? WHERE id = ?`)
+      db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, attempts = ?, last_error = NULL, updated_at = ? ${stillOurs}`)
         .run(result.jobId, attempts, stamp(now), row.id);
     } else if (attempts >= MAX_DISPATCH_ATTEMPTS) {
-      db.prepare(`UPDATE dispatches SET status = 'failed', attempts = ?, last_error = ?, updated_at = ? WHERE id = ?`)
+      db.prepare(`UPDATE dispatches SET status = 'failed', attempts = ?, last_error = ?, updated_at = ? ${stillOurs}`)
         .run(attempts, result.error, stamp(now), row.id);
     } else {
       const next = new Date(now.getTime() + dispatchBackoffMs(attempts - 1)).toISOString();
-      db.prepare(`UPDATE dispatches SET status = 'pending', attempts = ?, last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?`)
+      db.prepare(`UPDATE dispatches SET status = 'pending', attempts = ?, last_error = ?, next_attempt_at = ?, updated_at = ? ${stillOurs}`)
         .run(attempts, result.error, next, stamp(now), row.id);
     }
   }
@@ -365,10 +369,11 @@ export async function recoverOrchestration(db: Sqlite, postJob: JobPoster, optio
 
 export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string; jobId?: number; status: 'done' | 'error' | 'retry'; error?: string; retries?: number; evidence?: string }): { ok: true; workflowId: number; verified: boolean } | { ok: false; error: string } {
   ensureOrchestration(db);
-  const row = db.prepare(`SELECT id, workflow_id, attempts, scheduler_job_id FROM dispatches WHERE idempotency_key = ?`).get(input.idempotencyKey) as {
-    id: number; workflow_id: number; attempts: number; scheduler_job_id: number | null;
+  const row = db.prepare(`SELECT id, workflow_id, attempts, scheduler_job_id, status FROM dispatches WHERE idempotency_key = ?`).get(input.idempotencyKey) as {
+    id: number; workflow_id: number; attempts: number; scheduler_job_id: number | null; status: string;
   } | undefined;
   if (!row) return { ok: false, error: 'Unknown dispatch.' };
+  if (row.status === 'cancelled') return { ok: true, workflowId: row.workflow_id, verified: false };
   const now = new Date().toISOString();
   const jobId = input.jobId || row.scheduler_job_id;
   let verified = false;

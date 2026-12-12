@@ -98,7 +98,7 @@ export function cancelWorkflow(db: Sqlite, workflowId: number, actor: string, no
   if (!workflow) return { ok: false, jobIds: [], error: 'Unknown workflow.' };
   if (workflow.status === 'done' || workflow.status === 'cancelled') return { ok: false, jobIds: [], error: 'That workflow is already finished.' };
   const jobs = db.prepare(`SELECT scheduler_job_id FROM dispatches WHERE workflow_id = ? AND status = 'queued' AND scheduler_job_id IS NOT NULL`).all(workflowId) as { scheduler_job_id: number }[];
-  db.prepare(`UPDATE dispatches SET status = 'cancelled', updated_at = ? WHERE workflow_id = ? AND status IN ('pending', 'waiting', 'held', 'failed', 'queued')`).run(now.toISOString(), workflowId);
+  db.prepare(`UPDATE dispatches SET status = 'cancelled', updated_at = ? WHERE workflow_id = ? AND status IN ('pending', 'waiting', 'held', 'failed', 'queued', 'dispatching')`).run(now.toISOString(), workflowId);
   db.prepare(`UPDATE workflows SET status = 'cancelled', updated_at = ? WHERE id = ?`).run(now.toISOString(), workflowId);
   writeAudit(db, actor, 'cancel', String(workflowId), 'Remaining steps were cancelled.', now);
   return { ok: true, jobIds: jobs.map((job) => job.scheduler_job_id) };

@@ -228,10 +228,12 @@ export function activationDecision(card: ModelCard, hardware: HardwareProfile, e
     if (!env.INDUS_LFM_GGUF) return { allowed: false, reason: 'No local GGUF path is configured. This process will not download the model.' };
     if (!env.LLAMA_CPP_URL) return { allowed: false, reason: 'This GGUF needs a llama.cpp server. Ollama stays in use.' };
     const needMb = Math.ceil((card.fileGb || 0) * 1024) + 2048;
-    if (hardware.memoryMb && hardware.memoryMb.available < needMb) {
+    if (!hardware.memoryMb) return { allowed: false, reason: 'Free memory was not measured, so this model stays off.' };
+    if (hardware.memoryMb.available < needMb) {
       return { allowed: false, reason: `Need about ${needMb} MB free for the ${card.fileGb} GB GGUF plus a 2 GB reserve. ${hardware.memoryMb.available} MB is free.` };
     }
-    if (hardware.disk && card.fileGb && hardware.disk.freeGb < card.fileGb + 2) {
+    if (!hardware.disk) return { allowed: false, reason: 'Free disk was not measured, so this model stays off.' };
+    if (card.fileGb && hardware.disk.freeGb < card.fileGb + 2) {
       return { allowed: false, reason: 'Not enough free disk for this GGUF plus 2 GB spare.' };
     }
   }
