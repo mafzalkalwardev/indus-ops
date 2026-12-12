@@ -7,3 +7,5 @@ data/
 *.sqlite-*
 agent-tools/
 .DS_Store
+
+AI_COLLABORATION/bridge/state/
