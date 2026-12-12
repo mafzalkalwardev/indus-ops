@@ -32,14 +32,16 @@ it('rejects a claim that mail was already sent', () => {
   expect(result.accepted.map((action) => action.task)).toEqual(['check']);
 });
 
-it('keeps a 409 off the scheduler and still queues after a 400', () => {
+it('does not queue live work when the hub refuses or does not answer', () => {
   expect(queueWithoutMission(409)).toBe(false);
-  expect(queueWithoutMission(400)).toBe(true);
-  expect(queueWithoutMission(null)).toBe(true);
+  expect(queueWithoutMission(400)).toBe(false);
+  expect(queueWithoutMission(500)).toBe(false);
+  expect(queueWithoutMission(null)).toBe(false);
 });
 
 it('does not call the approval API', () => {
   const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   expect(source.includes('/api/approvals')).toBe(false);
   expect(source.includes('apply-fix')).toBe(false);
+  expect(source.includes('/api/internal/jobs')).toBe(false);
 });

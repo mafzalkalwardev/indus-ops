@@ -142,21 +142,8 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
     const body = await mission.json() as { workflowId?: number; queued?: number };
     queued = Number(body.queued ?? prepared.accepted.length);
     note(ctx.db, `Mission ${body.workflowId ?? ''} queued ${queued} task${queued === 1 ? '' : 's'}.`);
-  } else if (mission && !queueWithoutMission(mission.status)) {
-    note(ctx.db, `The hub held the plan (${mission.status}). Nothing was sent to the scheduler.`);
-  } else {
-    for (const action of prepared.accepted) {
-      if (action.botId === 'commander') continue;
-      const response = await fetch(new URL('/api/internal/jobs', scheduler), {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ botId: action.botId, task: action.task, group: action.task === 'render' ? 'video' : 'llm', payload: action.payload || {}, runAt: new Date().toISOString() }),
-      }).catch(() => null);
-      if (response?.ok) {
-        queued += 1;
-        note(ctx.db, `Queued ${action.botId} ${action.task}: ${action.reason}`);
-      } else note(ctx.db, `Could not queue ${action.botId}. It may not have registered.`);
-    }
+  } else if (!queueWithoutMission(mission ? mission.status : null)) {
+    note(ctx.db, `The hub did not accept the plan (${mission ? mission.status : 'no response'}). Nothing was sent to the scheduler.`);
   }
   ctx.db.prepare(`INSERT INTO decisions (at, reasoning, actions_json, rejected_json) VALUES (?, ?, ?, ?)`)
     .run(new Date().toISOString(), prepared.reasoning, JSON.stringify(prepared.accepted), JSON.stringify(prepared.rejected));
