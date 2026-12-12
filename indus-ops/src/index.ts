@@ -289,7 +289,7 @@ app.post('/api/internal/dispatches/result', async (req, res) => {
 app.post('/api/internal/missions', async (req, res) => {
   const who = identity(req);
   if (!who.ok) return res.status(who.status).json({ error: who.error });
-  if (String(req.body?.actor || '') !== who.botId) return res.status(403).json({ error: 'A bot can only open a mission as itself.' });
+  if (who.botId !== 'commander') return res.status(403).json({ error: 'Only Commander can open a mission.' });
   const mission = createMission(db, { title: req.body?.title, actor: who.botId, actions: req.body?.actions, depth: Number(req.body?.depth || 0) });
   if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
   if (req.body?.model) recordInference(db, { role: 'plan', model: String(req.body.model), durationMs: Number(req.body.durationMs || 0), ok: true, detail: 'Commander plan' });

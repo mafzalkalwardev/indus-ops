@@ -39,18 +39,47 @@ function readRoleToken(file: string, fleetToken: string): string {
   return text.length >= 16 && text !== fleetToken ? text : '';
 }
 
+function lockPid(lock: string): number {
+  try {
+    return Number(readFileSync(path.join(lock, 'pid'), 'utf8').trim());
+  } catch {
+    return 0;
+  }
+}
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function withRoleLock<T>(dir: string, role: string, fn: () => T): T {
   const lock = path.join(dir, `${role}.lock`);
   const start = Date.now();
   for (;;) {
     try {
       mkdirSync(lock);
+      writeFileSync(path.join(lock, 'pid'), `${process.pid}\n`, { mode: 0o600 });
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 2000) rmSync(lock, { recursive: true, force: true });
-      } catch { /* the lock directory went away */ }
+      const owner = lockPid(lock);
+      let abandoned = owner > 0 && !pidAlive(owner);
+      if (!abandoned && owner === 0) {
+        try {
+          abandoned = Date.now() - statSync(lock).mtimeMs > 2000 && lockPid(lock) === 0;
+        } catch {
+          abandoned = false;
+        }
+      }
+      if (abandoned) {
+        rmSync(lock, { recursive: true, force: true });
+        continue;
+      }
       if (Date.now() - start > 3000) throw new Error(`The ${role} token lock was not released.`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
@@ -58,7 +87,7 @@ function withRoleLock<T>(dir: string, role: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    if (lockPid(lock) === process.pid) rmSync(lock, { recursive: true, force: true });
   }
 }
 
