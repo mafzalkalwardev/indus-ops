@@ -7,6 +7,7 @@ import { llmConfig, loopbackHost, smtpConfig, type LlmConfig, type SmtpConfig } 
 import { bearer } from './http';
 import { completeLlm, llmHealth, withLlmLock } from './llm';
 import type { FieldSpec } from './protocol';
+import { catalogFor, emitEvent } from './catalog';
 import { renderBotPage } from './ui';
 
 export type { FieldSpec };
@@ -41,6 +42,7 @@ export type TaskContext = {
   now: Date;
   db: Sql;
   dataDir: string;
+  emit?: (name: string, payload?: Record<string, unknown>) => Promise<void>;
 };
 
 export type TaskResult = { summary: string; details?: unknown };
@@ -271,6 +273,7 @@ export function createBotService(opts: BotOptions) {
       now: new Date(),
       db,
       dataDir,
+      emit: (name, payload) => emitEvent(env, opts.id, name, payload || {}, fetchImpl),
     };
     try {
       log(job.id, 'info', `Started ${task}${job.dry_run ? ' (dry run)' : ''}.`);
@@ -461,6 +464,7 @@ export function createBotService(opts: BotOptions) {
           version: opts.version || '1.0.0',
           capabilities: opts.capabilities,
           accent: opts.accent,
+          tasks: catalogFor(opts.id),
         }),
         signal: AbortSignal.timeout(4000),
       }).catch(() => undefined);

@@ -12,6 +12,7 @@ import {
   signSso,
   verifyPassword,
 } from '@indus/bot-core';
+import { recordEvent, recentTrace, saveTasks } from './orchestration';
 import { hubPage } from './page';
 
 const env = process.env;
@@ -172,7 +173,36 @@ app.post('/api/internal/register', (req, res) => {
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, base_url=excluded.base_url,
       version=excluded.version, capabilities=excluded.capabilities, accent=excluded.accent, seen_at=excluded.seen_at`)
     .run(body.id, body.name, body.description, body.baseUrl, body.version || '', JSON.stringify(body.capabilities || []), body.accent || '', new Date().toISOString());
+  if (Array.isArray(body.tasks)) saveTasks(db, String(body.id || ''), body.tasks);
   res.json({ ok: true });
+});
+
+app.post('/api/internal/events', async (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const name = String(req.body?.name || '');
+  const botId = String(req.body?.botId || '');
+  if (!/^[a-z0-9._-]{1,64}$/.test(name) || !/^[a-z0-9-]{1,40}$/.test(botId)) return res.status(400).json({ error: 'Event needs a name and a bot id.' });
+  const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload as Record<string, unknown> : {};
+  const result = recordEvent(db, { name, botId, payload });
+  const scheduler = db.prepare(`SELECT base_url FROM registry WHERE id = 'scheduler'`).get() as { base_url: string } | undefined;
+  let queued = 0;
+  if (scheduler) {
+    for (const action of result.actions) {
+      const response = await fetch(new URL('/api/internal/jobs', scheduler.base_url), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ botId: action.botId, task: action.task, group: action.task === 'render' ? 'video' : 'llm', payload: {}, runAt: new Date().toISOString() }),
+        signal: AbortSignal.timeout(3000),
+      }).catch(() => null);
+      if (response?.ok) queued += 1;
+    }
+  }
+  res.json({ ok: true, workflowId: result.workflowId, queued });
+});
+
+app.get('/api/internal/events', (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  res.json(recentTrace(db));
 });
 
 app.get('/api/internal/fleet', (req, res) => {
