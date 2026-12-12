@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAudit } from '../src/audit.mjs';
 import { createMockAdapter } from '../src/adapters.mjs';
 import { discover } from '../src/discover.mjs';
@@ -7,7 +8,7 @@ import { runOnce } from '../src/orchestrator.mjs';
 import { openQueue } from '../src/queue.mjs';
 import { readInbox } from '../src/transport.mjs';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const args = process.argv.slice(2);
 const command = args[0];
 const project = value('--project') || 'indus-ops';
@@ -53,6 +54,11 @@ if (command === 'pause') {
 }
 
 function githubIssues(repository) {
-  const raw = execFileSync('gh', ['issue', 'list', '--repo', repository, '--label', 'ai-bridge-task', '--state', 'open', '--json', 'number,title,body'], { encoding: 'utf8' });
-  return JSON.parse(raw).map((issue) => ({ ...issue, repository }));
+  const raw = execFileSync('gh', ['issue', 'list', '--repo', repository, '--label', 'ai-bridge-task', '--state', 'open', '--limit', '1000', '--json', 'number,title,body'], { encoding: 'utf8' });
+  const issues = JSON.parse(raw).map((issue) => ({ ...issue, repository }));
+  if (issues.length === 1000) {
+    console.error('Issue list hit 1000. Refusing to drop any past that page.');
+    process.exit(1);
+  }
+  return issues;
 }
