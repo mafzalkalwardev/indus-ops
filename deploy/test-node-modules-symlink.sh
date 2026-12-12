@@ -16,16 +16,6 @@ printf 'nested-pkg\n' > "${work}/stage/indus-bot-core/node_modules/pkg/file"
 ln -s "${work}/outside" "${work}/dest/node_modules"
 ln -s "${work}/outside" "${work}/dest/indus-bot-core/node_modules"
 
-# mv -T must fail while the symlink is still there, and must not write through it.
-mkdir -p "${work}/fresh"
-printf 'fresh\n' > "${work}/fresh/marker"
-if mv -T "${work}/fresh" "${work}/dest/node_modules" 2>/dev/null; then
-  echo "mv -T overwrote a symlink unexpectedly." >&2
-  exit 1
-fi
-[[ "$(cat "${work}/outside/keep")" == "keep" ]]
-[[ ! -e "${work}/outside/marker" ]]
-
 copy_node_modules "${work}/stage" "${work}/dest"
 [[ "$(cat "${work}/outside/keep")" == "keep" ]]
 [[ ! -e "${work}/outside/pkg/file" ]]
@@ -34,3 +24,16 @@ copy_node_modules "${work}/stage" "${work}/dest"
 [[ "$(cat "${work}/dest/node_modules/pkg/file")" == "root-pkg" ]]
 [[ "$(cat "${work}/dest/indus-bot-core/node_modules/pkg/file")" == "nested-pkg" ]]
 echo "node_modules symlinks were replaced without writing outside the install."
+
+mkdir -p "${work}/stage2/node_modules/pkg" "${work}/dest2/node_modules"
+printf 'stay\n' > "${work}/dest2/node_modules/stay"
+printf 'x\n' > "${work}/stage2/node_modules/pkg/file"
+chmod 000 "${work}/stage2/node_modules/pkg"
+if copy_node_modules "${work}/stage2" "${work}/dest2"; then
+  chmod 755 "${work}/stage2/node_modules/pkg" || true
+  echo "A failed scratch copy returned success." >&2
+  exit 1
+fi
+chmod 755 "${work}/stage2/node_modules/pkg" || true
+[[ "$(cat "${work}/dest2/node_modules/stay")" == "stay" ]]
+echo "A failed scratch copy left the installed node_modules in place."

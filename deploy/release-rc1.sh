@@ -134,12 +134,14 @@ copy_node_modules() {
   # rsync never writes at the destination path, so a service-user symlink
   # cannot receive the copy. mv -T will not follow that symlink.
   local from="$1" to="$2" rel scratch parent dest attempt ok part
-  scratch="$(mktemp -d)"
-  chmod 700 "${scratch}"
+  scratch="$(mktemp -d)" || return 1
+  chmod 700 "${scratch}" || { rm -rf "${scratch}"; return 1; }
+  # This function is called as `if ! copy_node_modules`, which disables set -e.
+  # Every scratch copy is checked before any destination tree is removed.
   while IFS= read -r rel; do
     [[ -n "${rel}" ]] || continue
-    mkdir -p "${scratch}/${rel}"
-    rsync -a "${from}/${rel}/" "${scratch}/${rel}/"
+    mkdir -p "${scratch}/${rel}" || { rm -rf "${scratch}"; return 1; }
+    rsync -a "${from}/${rel}/" "${scratch}/${rel}/" || { rm -rf "${scratch}"; return 1; }
   done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
   while IFS= read -r rel; do
     [[ -n "${rel}" ]] || continue
@@ -182,6 +184,7 @@ copy_node_modules() {
     fi
   done < <(cd "${scratch}" && find . -type d -name node_modules -prune -printf '%P\n')
   rm -rf "${scratch}"
+  return 0
 }
 
 verify_dependencies() {
