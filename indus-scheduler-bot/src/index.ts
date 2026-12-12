@@ -105,6 +105,7 @@ function board(deps: BotDeps) {
 }
 
 async function tick(db: BotDeps['db'], settings: Record<string, unknown>, env: NodeJS.ProcessEnv, log: (level: 'info' | 'warn' | 'error', message: string) => void) {
+  if (env.INDUS_HOLD_JOBS === '1') return '';
   const now = new Date();
   const jobs = dueJobs(listJobs(db), now);
   const live = listJobs(db).filter((job) => running.has(job.id)).map((job) => ({ botId: job.botId, groupName: job.groupName }));

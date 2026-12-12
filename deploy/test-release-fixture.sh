@@ -29,8 +29,12 @@ do
   touch "${WORK}/health/${name}"
 done
 
+mkdir -p "${SRC}/noop"
+cat > "${SRC}/noop/package.json" <<'EOF'
+{ "name": "noop", "version": "1.0.0" }
+EOF
 cat > "${SRC}/package.json" <<'EOF'
-{ "name": "indus-release-fixture", "private": true, "scripts": { "test": "node -e \"process.exit(0)\"" } }
+{ "name": "indus-release-fixture", "private": true, "dependencies": { "noop": "file:./noop" }, "scripts": { "test": "node -e \"process.exit(0)\"" } }
 EOF
 (cd "${SRC}" && npm install --package-lock-only --ignore-scripts)
 printf 'new-code\n' > "${SRC}/version.txt"
@@ -41,7 +45,7 @@ git -C "${SRC}" config user.email "release@example.com"
 git -C "${SRC}" config user.name "Release fixture"
 git -C "${SRC}" add .
 git -C "${SRC}" commit -q -m "fixture"
-git -C "${SRC}" tag v2.0.0-rc3
+git -C "${SRC}" tag v2.0.0-rc4
 
 export INDUS_FIXTURE=1 INDUS_DEST="${DEST}" INDUS_SRC="${SRC}" INDUS_BACKUP_ROOT="${BACKUP}" INDUS_HEALTH_DIR="${WORK}/health"
 set +e
@@ -53,12 +57,16 @@ set -e
 [[ "$(cat "${DEST}/shared/llm.sqlite")" == "live-lock" ]]
 [[ ! -f "${DEST}/.stopped-units" ]]
 bash "${ROOT}/deploy/release-rc1.sh"
-bash "${ROOT}/deploy/release-rc1.sh" --apply --restart
+if bash "${ROOT}/deploy/release-rc1.sh" --apply --restart; then echo apply-ok; else echo apply-fail; exit 1; fi
 
-[[ "$(cat "${DEST}/shared/llm.sqlite")" == "live-lock" ]]
-[[ "$(cat "${DEST}/shared/llm.sqlite-wal")" == "live-lock-wal" ]]
-[[ "$(cat "${DEST}/data/approvals.sqlite")" == "original-approval" ]]
-[[ "$(cat "${DEST}/version.txt")" == "new-code" ]]
+got="$(cat "${DEST}/shared/llm.sqlite")"
+[[ "${got}" == "live-lock" ]] || { echo "shared lock became: ${got}" >&2; exit 1; }
+got="$(cat "${DEST}/shared/llm.sqlite-wal")"
+[[ "${got}" == "live-lock-wal" ]] || { echo "wal became: ${got}" >&2; exit 1; }
+got="$(cat "${DEST}/data/approvals.sqlite")"
+[[ "${got}" == "original-approval" ]] || { echo "approvals became: ${got}" >&2; exit 1; }
+got="$(cat "${DEST}/version.txt")"
+[[ "${got}" == "new-code" ]] || { echo "version became: ${got}" >&2; exit 1; }
 [[ -d "${DEST}/node_modules" ]]
 [[ ! -f "${DEST}/.stopped-units" ]]
 
@@ -67,8 +75,11 @@ stamp="$(find "${BACKUP}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort 
 [[ "$(stat -c '%a' "${BACKUP}")" == "700" ]]
 [[ "$(stat -c '%a' "${BACKUP}/${stamp}")" == "700" ]]
 [[ "$(stat -c '%a' "${BACKUP}/${stamp}/install.tgz")" == "600" ]]
-tar -tzf "${BACKUP}/${stamp}/install.tgz" | grep -q 'shared/llm.sqlite'
-tar -tzf "${BACKUP}/${stamp}/install.tgz" | grep -q 'node_modules/old/index.js'
+list="$(mktemp)"
+tar -tzf "${BACKUP}/${stamp}/install.tgz" > "${list}"
+grep -F -q 'shared/llm.sqlite' "${list}"
+grep -F -q 'node_modules/old/index.js' "${list}"
+rm -f "${list}"
 
 printf 'newer-approval\n' > "${DEST}/data/approvals.sqlite"
 bash "${ROOT}/deploy/release-rc1.sh" --rollback "${stamp}"

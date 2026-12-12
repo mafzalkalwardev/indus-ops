@@ -6,7 +6,7 @@ set -euo pipefail
 DEST="${INDUS_DEST:-/opt/indus}"
 SRC="${INDUS_SRC:-}"
 BACKUP_ROOT="${INDUS_BACKUP_ROOT:-/var/backups/indus-ops}"
-RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc3}"
+RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc4}"
 APPLY=0
 RESTART=0
 ROLLBACK=""
@@ -47,6 +47,7 @@ if [[ "${#UNITS[@]}" -ne 20 || "${#PORTS[@]}" -ne 20 ]]; then
 fi
 
 fixture() { [[ "${INDUS_FIXTURE:-}" == "1" ]]; }
+direct() { [[ "${INDUS_DIRECT_START:-}" == "1" ]]; }
 
 unit_args() {
   local args=() name
@@ -59,9 +60,39 @@ stop_units() {
     printf '%s\n' "${UNITS[@]}" > "${DEST}/.stopped-units"
     return
   fi
+  if direct; then
+    if [[ -f "${DEST}/.run/pids" ]]; then
+      local pid
+      while read -r pid; do
+        kill "${pid}" 2>/dev/null || true
+      done < "${DEST}/.run/pids"
+      rm -f "${DEST}/.run/pids"
+    fi
+    return
+  fi
   local args=() name
   for name in "${UNITS[@]}"; do args+=("${name}.service"); done
   systemctl stop "${args[@]}"
+}
+
+start_direct() {
+  mkdir -p "${DEST}/.run"
+  : > "${DEST}/.run/pids"
+  local i name dir
+  for i in "${!UNITS[@]}"; do
+    name="${UNITS[$i]}"
+    dir="${DEST}/${name}"
+    (
+      cd "${dir}"
+      set -a
+      # shellcheck disable=SC1091
+      source "${DEST}/.env"
+      set +a
+      export PORT="${PORTS[$i]}"
+      exec node --import tsx src/index.ts
+    ) >>"${DEST}/.run/${name}.log" 2>&1 &
+    echo $! >> "${DEST}/.run/pids"
+  done
 }
 
 start_units() {
@@ -69,9 +100,32 @@ start_units() {
     rm -f "${DEST}/.stopped-units"
     return
   fi
+  if direct; then
+    start_direct
+    return
+  fi
   local args=() name
   for name in "${UNITS[@]}"; do args+=("${name}.service"); done
   systemctl start "${args[@]}"
+}
+
+copy_node_modules() {
+  # npm does not hoist every production package. Nodemailer 10.6.6 lives in
+  # indus-bot-core/node_modules because Mailparser still has its own copy.
+  # Copy each node_modules tree, and keep workspace symlinks relative.
+  local from="$1" to="$2" rel
+  while IFS= read -r rel; do
+    rm -rf "${to}/${rel}"
+  done < <(cd "${to}" && find . -type d -name node_modules -prune -printf '%P\n')
+  while IFS= read -r rel; do
+    mkdir -p "${to}/${rel}"
+    rsync -a "${from}/${rel}/" "${to}/${rel}/"
+  done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
+}
+
+check_runtime() {
+  local root="$1"
+  node "${SRC}/deploy/check-runtime.mjs" "${root}"
 }
 
 lock_backup() {
@@ -145,10 +199,12 @@ health_one() {
     [[ -n "${INDUS_HEALTH_DIR:-}" && -f "${INDUS_HEALTH_DIR}/${name}" ]] || return 1
     return 0
   fi
-  systemctl is-active --quiet "${name}.service" || return 1
+  if ! direct; then
+    systemctl is-active --quiet "${name}.service" || return 1
+  fi
   local attempt
-  for attempt in 1 2 3 4 5; do
-    if curl --max-time 3 --retry 0 -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if curl --max-time 3 --retry 0 -fsS "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -211,8 +267,16 @@ if [[ -n "${ROLLBACK}" ]]; then
   restore_code "${ARCHIVE}"
   start_units
   if ! health_all; then
-    echo "Rollback restored code, but a service health check failed." >&2
-    exit 1
+    echo "Health failed after rollback. Starting the 20 services once more." >&2
+    stop_units || true
+    start_units
+    if ! health_all; then
+      if direct && [[ -d "${DEST}/.run" ]]; then
+        tail -n 40 "${DEST}/.run/"*.log >&2 || true
+      fi
+      echo "Rollback restored code, but a service health check failed." >&2
+      exit 1
+    fi
   fi
   if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
     echo "Rolled back code, dependencies, data, shared, and .env from ${ROLLBACK}."
@@ -222,13 +286,13 @@ if [[ -n "${ROLLBACK}" ]]; then
   exit 0
 fi
 
-if [[ "$(id -u)" -ne 0 ]] && ! fixture; then
+if [[ "$(id -u)" -ne 0 ]] && ! fixture && ! direct; then
   echo "Run with sudo so the backup can be root-only." >&2
   exit 1
 fi
 
 echo "Preflight"
-if ! fixture; then
+if ! fixture && ! direct; then
   command -v node >/dev/null
   node -e 'const major=Number(process.versions.node.split(".")[0]); if (major<22) { console.error("Node.js 22 is required, found "+process.version); process.exit(1); }'
   [[ -f "${DEST}/.env" ]] || { echo "Missing ${DEST}/.env. This script will not create credentials." >&2; exit 1; }
@@ -284,8 +348,8 @@ if [[ -d "${SRC}/.git" ]]; then
 fi
 
 STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}"' EXIT
-rsync -a --exclude data --exclude shared --exclude .env --exclude .git "${SRC}/" "${STAGE}/"
+trap 'rm -rf "${STAGE}" || true' EXIT
+rsync -a --exclude node_modules --exclude data --exclude shared --exclude .env --exclude .git "${SRC}/" "${STAGE}/"
 echo "Installing and testing the release before production is stopped."
 if ! (cd "${STAGE}" && npm ci && npm test); then
   echo "The staged release failed install or tests. Production was not stopped." >&2
@@ -293,6 +357,10 @@ if ! (cd "${STAGE}" && npm ci && npm test); then
 fi
 if ! (cd "${STAGE}" && npm prune --omit=dev); then
   echo "Could not drop development packages from the staged install. Production was not stopped." >&2
+  exit 1
+fi
+if ! fixture && ! check_runtime "${STAGE}"; then
+  echo "Pruned install cannot resolve runtime imports. Production was not stopped." >&2
   exit 1
 fi
 
@@ -344,16 +412,12 @@ if ! rsync -a --checksum --delete \
   "${STAGE}/" "${DEST}/"; then
   recover_copy
 fi
-if ! rm -rf "${DEST}/node_modules"; then
+if ! copy_node_modules "${STAGE}" "${DEST}"; then
   recover_copy
 fi
-if ! mkdir -p "${DEST}/node_modules"; then
+if ! fixture && ! check_runtime "${DEST}"; then
+  echo "Copied install cannot resolve runtime imports." >&2
   recover_copy
-fi
-if [[ -d "${STAGE}/node_modules" ]]; then
-  if ! rsync -a "${STAGE}/node_modules/" "${DEST}/node_modules/"; then
-    recover_copy
-  fi
 fi
 if [[ "$(id -u)" -eq 0 ]]; then
   owner="$(stat -c '%u:%g' "${DEST}/.env")"
@@ -365,8 +429,19 @@ echo "Code and tested dependencies copied. shared/, data, and .env were not repl
 
 start_units
 if ! health_all; then
-  echo "A service failed its health check." >&2
+  if direct && [[ -d "${DEST}/.run" ]]; then
+    tail -n 30 "${DEST}/.run/"*.log >&2 || true
+  fi
+  echo "A service failed its health check. Restoring code and dependencies, then starting again." >&2
+  stop_units || true
+  restore_code "${BACKUP}/install.tgz" || true
+  start_units || true
+  if ! health_all; then
+    echo "Services are still unhealthy after restoring the snapshot." >&2
+    exit 1
+  fi
+  echo "Restored the previous code and dependencies. The current data was kept." >&2
   exit 1
 fi
 echo "All 20 services answered /healthz."
-echo "Rollback without touching newer data: sudo bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
+echo "Rollback without touching newer data: sudo INDUS_SRC=${SRC} bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
