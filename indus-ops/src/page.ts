@@ -86,6 +86,24 @@ export function hubPage(): string {
       #app>nav button { width:auto; padding:7px 10px; }
       #app>main { padding:16px 14px 40px; }
     }
+    /* Command center hierarchy and live fleet summary. */
+    #app>header { background:linear-gradient(110deg,#152936,#101925 70%); }
+    .fleet-intro { display:flex; align-items:end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-top:8px; }
+    .fleet-intro h2 { font-size:23px; }
+    .fleet-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+    .fleet-kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+    .fleet-kpi strong { display:block; font-size:30px; line-height:1.3; font-weight:650; font-variant-numeric:tabular-nums; }
+    .fleet-kpi span { color:var(--muted); font-size:12px; }
+    .fleet-kpi .positive { color:var(--ok); }
+    article.bot { min-height:245px; position:relative; border-top:2px solid #385164; }
+    article.bot:hover { border-color:#6aaea8; }
+    article.bot .result { border-left:2px solid var(--line); padding-left:12px; overflow-wrap:anywhere; }
+    .bot-head { justify-content:space-between; }
+    .agent-monogram { display:grid; place-items:center; width:36px; height:36px; border-radius:10px; background:#203b40; color:var(--brass); font-weight:700; font-size:14px; }
+    .fleet-search { width:min(100%,260px); }
+    .fleet-empty { grid-column:1/-1; color:var(--muted); }
+    @media(max-width:1050px){ .fleet-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:400px){ .fleet-kpi { padding:12px; } .fleet-kpi strong { font-size:24px; } }
   </style>
 </head>
 <body>
@@ -125,7 +143,7 @@ export function hubPage(): string {
     }
     function card(bot){
       const s = stateOf(bot), r = resultOf(bot), pend = Number(bot.pendingApprovals || 0);
-      return '<article class="bot'+(pend?' attn':'')+'"><div class="bot-head"><span class="pill '+s.cls+'">'+s.label+'</span></div>'
+      return '<article class="bot'+(pend?' attn':'')+'"><div class="bot-head"><span class="agent-monogram" aria-hidden="true">'+esc(String(bot.name||bot.id).slice(0,2).toUpperCase())+'</span><span class="pill '+s.cls+'">'+s.label+'</span></div>'
         + '<h2>'+esc(bot.name)+'</h2><p class="desc">'+esc(bot.description)+'</p>'
         + '<p class="result'+(r.idle?' idle':'')+'">'+esc(r.text)+'</p>'
         + '<div class="bot-foot">'+(pend ? '<a class="pend" href="#inbox" data-go="inbox">'+pend+' pending · review</a>' : '<span class="sub">Pending 0</span>')
@@ -141,7 +159,14 @@ export function hubPage(): string {
       summary.innerHTML = (data.paused ? '<span class="banner">Scheduler is paused.</span>' : '')
         + (pendingCount ? '<a class="btn primary" href="#inbox" data-go="inbox">'+pendingCount+' approval'+(pendingCount===1?'':'s')+' waiting · Open inbox</a>' : '<span class="stat">No approvals waiting.</span>')
         + '<span class="stat">'+online+' of '+bots.length+' bots online</span>';
-      const html = bots.map(card).join('') || '<article><h2>Waiting for bots</h2><p>Start the bot processes. They register themselves within a few seconds.</p></article>';
+      const kpis = document.getElementById('fleet-kpis');
+      if (kpis) {
+        const running = bots.filter(b => stateOf(b).cls === 'running').length;
+        kpis.innerHTML = [['Registered agents',bots.length],['Online agents',online],['Running now',running],['Pending approvals',pendingCount]].map(([label,value])=>'<div class="fleet-kpi"><span>'+label+'</span><strong>'+value+'</strong></div>').join('');
+      }
+      const query = (document.getElementById('fleet-search')?.value || '').trim().toLowerCase();
+      const visible = bots.filter(b=>[b.name,b.id,b.description].some(v=>String(v||'').toLowerCase().includes(query)));
+      const html = visible.map(card).join('') || (bots.length ? '<p class="fleet-empty">No agents match your search.</p>' : '') || '<article><h2>Waiting for bots</h2><p>Start the bot processes. They register themselves within a few seconds.</p></article>';
       if (grid.dataset.html !== html) { grid.innerHTML = html; grid.dataset.html = html; }
       const nav = app.querySelector('[data-go="inbox"]');
       if (nav) nav.innerHTML = 'Approvals'+badge();
@@ -154,9 +179,11 @@ export function hubPage(): string {
         if (name === 'instruct') return await instruct();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
-        shell('Command center', '<div class="bar" id="summary"></div><section class="grid" id="fleet"></section>', 'overview');
+        shell('Command center', '<section class="fleet-kpis" id="fleet-kpis" aria-label="Fleet metrics"></section><div class="bar" id="summary"></div><div class="fleet-intro"><div><h2>Agent workforce</h2><p class="sub">Monitor specialists and open their workspaces.</p></div><input class="fleet-search" id="fleet-search" type="search" aria-label="Search agents" placeholder="Search agents…"></div><section class="grid" id="fleet"></section>', 'overview');
+        let latestOverview = data;
+        document.getElementById('fleet-search').oninput = () => paintOverview(latestOverview);
         paintOverview(data);
-        timer = setInterval(async () => { if (document.hidden) return; try { paintOverview(await api('/api/overview')); } catch (e) { if (e.status === 401) boot(); } }, 5000);
+        timer = setInterval(async () => { if (document.hidden) return; try { latestOverview = await api('/api/overview'); paintOverview(latestOverview); } catch (e) { if (e.status === 401) boot(); } }, 5000);
       } catch (error) { if (error.status === 401) return boot(); app.innerHTML = '<main><article><h2>Could not load</h2><p class="bad">'+esc(error.message)+'</p><p><button type="button" class="ghost" onclick="boot()">Try again</button></p></article></main>'; }
     }
     async function inbox(){
