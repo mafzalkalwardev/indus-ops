@@ -10,7 +10,7 @@ import stat
 import sys
 
 
-def remove(dirfd, name):
+def remove(dirfd, name, rel=None, mode=None):
     try:
         info = os.lstat(name, dir_fd=dirfd)
     except FileNotFoundError:
@@ -21,13 +21,20 @@ def remove(dirfd, name):
     sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd)
     try:
         for entry in os.listdir(sub):
-            remove(sub, entry)
+            child = f"{rel}/{entry}" if rel else entry
+            if mode and excluded(child, mode):
+                continue
+            remove(sub, entry, child, mode)
     finally:
         os.close(sub)
-    os.rmdir(name, dir_fd=dirfd)
+    try:
+        os.rmdir(name, dir_fd=dirfd)
+    except OSError:
+        if mode is None:
+            raise
 
 
-def copy_entry(src, dirfd, name):
+def copy_entry(src, dirfd, name, rel=None, mode=None):
     info = os.lstat(src)
     mode = stat.S_IMODE(info.st_mode) or 0o755
     if stat.S_ISLNK(info.st_mode):
@@ -54,7 +61,10 @@ def copy_entry(src, dirfd, name):
         sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd)
         try:
             for entry in os.listdir(src):
-                copy_entry(os.path.join(src, entry), sub, entry)
+                child = f"{rel}/{entry}" if rel else entry
+                if mode and excluded(child, mode):
+                    continue
+                copy_entry(os.path.join(src, entry), sub, entry, child, mode)
         finally:
             os.close(sub)
         return
@@ -82,7 +92,7 @@ def merge(src, dirfd, rel, mode):
         child = f"{rel}/{name}" if rel else name
         if excluded(child, mode) or name in src_names:
             continue
-        remove(dirfd, name)
+        remove(dirfd, name, child, mode)
     for name in sorted(src_names):
         child = f"{rel}/{name}" if rel else name
         if excluded(child, mode):
@@ -92,11 +102,11 @@ def merge(src, dirfd, rel, mode):
         try:
             dest_info = os.lstat(name, dir_fd=dirfd)
         except FileNotFoundError:
-            copy_entry(src_path, dirfd, name)
+            copy_entry(src_path, dirfd, name, child, mode)
             continue
         if stat.S_ISLNK(dest_info.st_mode):
             os.unlink(name, dir_fd=dirfd)
-            copy_entry(src_path, dirfd, name)
+            copy_entry(src_path, dirfd, name, child, mode)
             continue
         if stat.S_ISDIR(src_info.st_mode) and stat.S_ISDIR(dest_info.st_mode):
             try:
@@ -108,8 +118,8 @@ def merge(src, dirfd, rel, mode):
             finally:
                 os.close(sub)
             continue
-        remove(dirfd, name)
-        copy_entry(src_path, dirfd, name)
+        remove(dirfd, name, child, mode)
+        copy_entry(src_path, dirfd, name, child, mode)
 
 
 def merge_main(mode, src, dest):
