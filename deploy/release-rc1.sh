@@ -325,6 +325,75 @@ health_all() {
   return "${failed}"
 }
 
+refuse_symlink_parent() {
+  local cursor
+  cursor="$(dirname "$1")"
+  while [[ "${cursor}" != "/" && "${cursor}" != "." ]]; do
+    if [[ -L "${cursor}" ]]; then
+      echo "Refusing to restore through a symlink at ${cursor}." >&2
+      return 1
+    fi
+    cursor="$(dirname "${cursor}")"
+  done
+}
+
+replace_file() {
+  local src="$1" dest="$2" attempt stage
+  refuse_symlink_parent "${dest}" || return 1
+  if [[ -L "${src}" || ! -f "${src}" ]]; then
+    echo "Refusing to restore ${src} because it is not a regular file." >&2
+    return 1
+  fi
+  stage="$(mktemp)"
+  cp -a "${src}" "${stage}"
+  for attempt in 1 2 3 4 5 6 7 8; do
+    if [[ -L "${dest}" || -e "${dest}" ]]; then
+      rm -f "${dest}"
+    fi
+    if mv -T "${stage}" "${dest}"; then
+      if [[ -L "${dest}" || ! -f "${dest}" ]]; then
+        echo "Refusing a symlink at ${dest}." >&2
+        return 1
+      fi
+      return 0
+    fi
+  done
+  rm -f "${stage}"
+  echo "Could not place ${dest} without following a symlink." >&2
+  return 1
+}
+
+replace_tree() {
+  local src="$1" dest="$2" attempt stage
+  refuse_symlink_parent "${dest}" || return 1
+  if [[ -L "${src}" || ! -d "${src}" ]]; then
+    echo "Refusing to restore ${src} because it is not a real directory." >&2
+    return 1
+  fi
+  stage="$(mktemp -d)"
+  cp -a "${src}" "${stage}/tree"
+  for attempt in 1 2 3 4 5 6 7 8; do
+    if [[ -L "${dest}" ]]; then
+      rm -f "${dest}"
+    elif [[ -d "${dest}" ]]; then
+      rm -rf "${dest}"
+    elif [[ -e "${dest}" ]]; then
+      rm -f "${dest}"
+    fi
+    if mv -T "${stage}/tree" "${dest}"; then
+      rm -rf "${stage}"
+      if [[ -L "${dest}" || ! -d "${dest}" ]]; then
+        echo "Refusing a symlink at ${dest}." >&2
+        return 1
+      fi
+      return 0
+    fi
+  done
+  rm -rf "${stage}"
+  echo "Could not place ${dest} without following a symlink." >&2
+  return 1
+}
+
 restore_code() {
   local archive="$1" tmp
   tmp="$(mktemp -d)"
@@ -349,16 +418,41 @@ restore_code() {
   fi
   if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
     echo "Restoring data, shared, and .env from the snapshot."
-    cp -a "${tmp}/.env" "${DEST}/.env"
-    rm -rf "${DEST}/shared" "${DEST}/data"
-    [[ -d "${tmp}/shared" ]] && cp -a "${tmp}/shared" "${DEST}/shared"
-    [[ -d "${tmp}/data" ]] && cp -a "${tmp}/data" "${DEST}/data"
-    local bot
+    if [[ -L "${DEST}" ]]; then
+      echo "Refusing to restore data through a symlink at ${DEST}." >&2
+      rm -rf "${tmp}"
+      return 1
+    fi
+    if [[ -e "${tmp}/.env" ]] && ! replace_file "${tmp}/.env" "${DEST}/.env"; then
+      rm -rf "${tmp}"
+      return 1
+    fi
+    if [[ -e "${tmp}/shared" ]] && ! replace_tree "${tmp}/shared" "${DEST}/shared"; then
+      rm -rf "${tmp}"
+      return 1
+    fi
+    if [[ -e "${tmp}/data" ]] && ! replace_tree "${tmp}/data" "${DEST}/data"; then
+      rm -rf "${tmp}"
+      return 1
+    fi
+    local bot name botdest
     for bot in "${tmp}"/indus-*; do
-      [[ -d "${bot}/data" ]] || continue
-      mkdir -p "${DEST}/$(basename "${bot}")"
-      rm -rf "${DEST}/$(basename "${bot}")/data"
-      cp -a "${bot}/data" "${DEST}/$(basename "${bot}")/data"
+      [[ -d "${bot}/data" && ! -L "${bot}" && ! -L "${bot}/data" ]] || continue
+      name="$(basename "${bot}")"
+      botdest="${DEST}/${name}"
+      if [[ -L "${botdest}" ]]; then
+        echo "Refusing to restore data through a symlink at ${botdest}." >&2
+        rm -rf "${tmp}"
+        return 1
+      fi
+      if [[ ! -d "${botdest}" ]] && ! mkdir "${botdest}"; then
+        rm -rf "${tmp}"
+        return 1
+      fi
+      if ! replace_tree "${bot}/data" "${botdest}/data"; then
+        rm -rf "${tmp}"
+        return 1
+      fi
     done
   fi
   rm -rf "${tmp}"
