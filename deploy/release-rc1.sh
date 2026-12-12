@@ -1,29 +1,27 @@
 #!/usr/bin/env bash
-# Upgrade an existing /opt/indus install to the commit you already cloned.
-# It does not deploy by itself. Pass --apply to copy code. Pass --restart only after that.
-# It never deletes data or .env, never edits nginx, and never downloads a model.
+# Upgrade an existing INDUS install. Dry-run until --apply.
+# Does not edit nginx, does not download a model, and does not delete data, .env, or shared/.
 set -euo pipefail
 
 DEST="${INDUS_DEST:-/opt/indus}"
 SRC="${INDUS_SRC:-}"
+BACKUP_ROOT="${INDUS_BACKUP_ROOT:-/var/backups/indus-ops}"
+RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc2}"
 APPLY=0
 RESTART=0
 ROLLBACK=""
+ROLLBACK_DATA=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --restart) RESTART=1 ;;
     --rollback) ROLLBACK="${2:-}"; shift ;;
+    --rollback-data) ROLLBACK_DATA=1 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
-
-if [[ "$(id -u)" -ne 0 ]]; then
-  echo "Run with sudo so the backup and the copy can land in ${DEST}." >&2
-  exit 1
-fi
 
 UNITS=(
   indus-ops indus-scheduler-bot indus-commander-bot indus-monitor-bot
@@ -33,95 +31,257 @@ UNITS=(
   indus-invoice-bot indus-support-bot indus-competitor-bot indus-analytics-bot
 )
 
+PORTS=(
+  41731 41748 41749 41741
+  41742 41743 41744 41745
+  41746 41747 41751 41752
+  41753 41754 41755 41756
+  41757 41758 41759 41760
+)
+
+if [[ "${#UNITS[@]}" -ne 20 || "${#PORTS[@]}" -ne 20 ]]; then
+  echo "The release must name exactly 20 INDUS services." >&2
+  exit 1
+fi
+
+fixture() { [[ "${INDUS_FIXTURE:-}" == "1" ]]; }
+
+unit_args() {
+  local args=() name
+  for name in "${UNITS[@]}"; do args+=("${name}.service"); done
+  printf '%s\n' "${args[@]}"
+}
+
+stop_units() {
+  if fixture; then
+    printf '%s\n' "${UNITS[@]}" > "${DEST}/.stopped-units"
+    return
+  fi
+  local args=() name
+  for name in "${UNITS[@]}"; do args+=("${name}.service"); done
+  systemctl stop "${args[@]}"
+}
+
+start_units() {
+  if fixture; then
+    rm -f "${DEST}/.stopped-units"
+    return
+  fi
+  local args=() name
+  for name in "${UNITS[@]}"; do args+=("${name}.service"); done
+  systemctl start "${args[@]}"
+}
+
+lock_backup() {
+  local dir="$1"
+  chmod 700 "${dir}"
+  chmod 700 "${BACKUP_ROOT}"
+  find "${dir}" -type d -exec chmod 700 {} +
+  find "${dir}" -type f -exec chmod 600 {} +
+  if [[ "$(id -u)" -eq 0 ]]; then
+    chown -R root:root "${BACKUP_ROOT}" "${dir}"
+  fi
+}
+
+verify_archive() {
+  local dir="$1"
+  sha256sum -c "${dir}/install.tgz.sha256"
+  tar -tzf "${dir}/install.tgz" >/dev/null
+  tar -tzf "${dir}/install.tgz" | grep -E -q '(^|/)\.env$'
+  tar -tzf "${dir}/install.tgz" | grep -E -q '(^|/)shared/'
+  tar -tzf "${dir}/install.tgz" | grep -E -q 'node_modules/'
+}
+
+snapshot_install() {
+  local dir="$1"
+  mkdir -p "${dir}"
+  lock_backup "${dir}"
+  tar -C "${DEST}" -czf "${dir}/install.tgz" .
+  sha256sum "${dir}/install.tgz" > "${dir}/install.tgz.sha256"
+  lock_backup "${dir}"
+  verify_archive "${dir}"
+}
+
+health_one() {
+  local name="$1" port="$2"
+  if fixture; then
+    [[ -n "${INDUS_HEALTH_DIR:-}" && -f "${INDUS_HEALTH_DIR}/${name}" ]] || return 1
+    return 0
+  fi
+  systemctl is-active --quiet "${name}.service" || return 1
+  curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null || return 1
+}
+
+health_all() {
+  local failed=0 i
+  for i in "${!UNITS[@]}"; do
+    if ! health_one "${UNITS[$i]}" "${PORTS[$i]}"; then
+      echo "UNHEALTHY: ${UNITS[$i]} on port ${PORTS[$i]}" >&2
+      failed=1
+    fi
+  done
+  return "${failed}"
+}
+
+restore_code() {
+  local archive="$1" tmp
+  tmp="$(mktemp -d)"
+  tar -C "${tmp}" -xzf "${archive}"
+  # Code and the dependency set that was tested with it. Leave data, shared, and .env
+  # unless the operator explicitly asks to restore those too.
+  rsync -a --checksum --delete \
+    --exclude data \
+    --exclude shared \
+    --exclude .env \
+    "${tmp}/" "${DEST}/"
+  if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
+    echo "Restoring data, shared, and .env from the snapshot."
+    cp -a "${tmp}/.env" "${DEST}/.env"
+    rm -rf "${DEST}/shared" "${DEST}/data"
+    [[ -d "${tmp}/shared" ]] && cp -a "${tmp}/shared" "${DEST}/shared"
+    [[ -d "${tmp}/data" ]] && cp -a "${tmp}/data" "${DEST}/data"
+    local bot
+    for bot in "${tmp}"/indus-*; do
+      [[ -d "${bot}/data" ]] || continue
+      mkdir -p "${DEST}/$(basename "${bot}")"
+      rm -rf "${DEST}/$(basename "${bot}")/data"
+      cp -a "${bot}/data" "${DEST}/$(basename "${bot}")/data"
+    done
+  fi
+  rm -rf "${tmp}"
+}
+
 if [[ -n "${ROLLBACK}" ]]; then
-  ARCHIVE="/var/backups/indus-ops/${ROLLBACK}/code.tgz"
+  ARCHIVE="${BACKUP_ROOT}/${ROLLBACK}/install.tgz"
   [[ -f "${ARCHIVE}" ]] || { echo "Backup not found: ${ARCHIVE}" >&2; exit 1; }
-  echo "Restoring code from ${ARCHIVE}. data and .env are not replaced."
-  tar -C "${DEST}" -xzf "${ARCHIVE}"
-  echo "Code restored. Restart only the INDUS units if you want the old code loaded:"
-  printf '  sudo systemctl restart'
-  printf ' %s.service' "${UNITS[@]}"
-  printf '\n'
+  verify_archive "${BACKUP_ROOT}/${ROLLBACK}"
+  stop_units
+  restore_code "${ARCHIVE}"
+  start_units
+  if ! health_all; then
+    echo "Rollback restored code, but a service health check failed." >&2
+    exit 1
+  fi
+  if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
+    echo "Rolled back code, dependencies, data, shared, and .env from ${ROLLBACK}."
+  else
+    echo "Rolled back code and dependencies from ${ROLLBACK}. Current data, shared, and .env were kept."
+  fi
   exit 0
 fi
 
+if [[ "$(id -u)" -ne 0 ]] && ! fixture; then
+  echo "Run with sudo so the backup can be root-only." >&2
+  exit 1
+fi
+
 echo "Preflight"
-command -v node >/dev/null
-node -e 'const major=Number(process.versions.node.split(".")[0]); if (major<22) { console.error("Node.js 22 is required, found "+process.version); process.exit(1); }'
-[[ -d "${DEST}" ]] || { echo "Missing ${DEST}" >&2; exit 1; }
-[[ -f "${DEST}/.env" ]] || { echo "Missing ${DEST}/.env. This script will not create credentials." >&2; exit 1; }
-python3 - <<PY
+if ! fixture; then
+  command -v node >/dev/null
+  node -e 'const major=Number(process.versions.node.split(".")[0]); if (major<22) { console.error("Node.js 22 is required, found "+process.version); process.exit(1); }'
+  [[ -f "${DEST}/.env" ]] || { echo "Missing ${DEST}/.env. This script will not create credentials." >&2; exit 1; }
+  python3 - <<PY
 import os
 path="${DEST}/.env"
 mode=os.stat(path).st_mode & 0o777
 if mode & 0o077:
     raise SystemExit(f"{path} is readable by group or others ({oct(mode)}). Fix with chmod 600 before continuing.")
-text=open(path).read()
+text=open(path).read().replace(" ", "")
 for key, bad in (("INDUS_ALLOW_EXPERIMENTAL","1"), ("INDUS_ALLOW_LARGE_MODEL","1"), ("INDUS_ACCEPTANCE_PASSED","1"), ("INDUS_INFERENCE_BACKEND","llama.cpp")):
-    if f"{key}={bad}" in text.replace(" ", ""):
+    if f"{key}={bad}" in text:
         raise SystemExit(f"{key} is enabled in .env. Leave experimental backends and the 7B model off for this release.")
 PY
-avail_kb="$(df -Pk "${DEST}" | awk 'NR==2 {print $4}')"
-if [[ "${avail_kb}" -lt 2097152 ]]; then
-  echo "Less than 2 GB free on ${DEST}. Refusing to copy." >&2
-  exit 1
+  avail_kb="$(df -Pk "${DEST}" | awk 'NR==2 {print $4}')"
+  if [[ "${avail_kb}" -lt 2097152 ]]; then
+    echo "Less than 2 GB free on ${DEST}. Refusing to copy." >&2
+    exit 1
+  fi
+  if ! command -v ollama >/dev/null || ! ollama list | grep -q 'qwen2.5:3b'; then
+    echo "qwen2.5:3b is not installed in Ollama. This script will not download it." >&2
+    exit 1
+  fi
+  for name in "${UNITS[@]}"; do
+    systemctl cat "${name}.service" >/dev/null
+  done
 fi
-if ! command -v ollama >/dev/null || ! ollama list | grep -q 'qwen2.5:3b'; then
-  echo "qwen2.5:3b is not installed in Ollama. This script will not download it." >&2
-  exit 1
-fi
-for name in "${UNITS[@]}"; do
-  systemctl cat "${name}.service" >/dev/null
-done
-echo "Preflight passed. data directories and .env will be left in place."
+[[ -d "${DEST}" ]] || { echo "Missing ${DEST}" >&2; exit 1; }
+[[ -d "${DEST}/shared" ]] || { echo "Missing ${DEST}/shared. Refusing to continue." >&2; exit 1; }
+echo "Preflight passed."
 
 if [[ "${APPLY}" -ne 1 ]]; then
-  echo "Dry run only. Re-run with --apply after you have reviewed this commit."
+  echo "Dry run only. Re-run with --apply after this commit is tagged ${RELEASE_TAG}."
   exit 0
 fi
 
 if [[ -z "${SRC}" || ! -f "${SRC}/package.json" ]]; then
-  echo "Set INDUS_SRC to the cloned release directory." >&2
+  echo "Set INDUS_SRC to the cloned ${RELEASE_TAG} directory." >&2
   exit 1
 fi
-
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP="/var/backups/indus-ops/${STAMP}"
-mkdir -p "${BACKUP}"
-tar -C "${DEST}" -czf "${BACKUP}/code.tgz" \
-  --exclude data --exclude node_modules --exclude .git --exclude .env .
-cp -a "${DEST}/.env" "${BACKUP}/env.preserved"
-chmod 600 "${BACKUP}/env.preserved"
-sha256sum "${BACKUP}/code.tgz" > "${BACKUP}/code.tgz.sha256"
-echo "Backup: ${BACKUP}"
-
-rsync -a --delete \
-  --exclude node_modules \
-  --exclude data \
-  --exclude .env \
-  --exclude .git \
-  "${SRC}/" "${DEST}/"
-chown -R indus:indus "${DEST}"
-sudo -u indus bash -lc "cd '${DEST}' && npm install"
-echo "Code updated. Credentials, data, and nginx were not changed."
-
-if [[ "${RESTART}" -ne 1 ]]; then
-  echo "Not restarting. When you are ready:"
-  printf '  sudo systemctl restart'
-  printf ' %s.service' "${UNITS[@]}"
-  printf '\n'
-  echo "Then: curl -fsS http://127.0.0.1:41731/api/session"
-  echo "Rollback: sudo bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
-  exit 0
+if ! fixture && [[ ! -d "${SRC}/.git" ]]; then
+  echo "INDUS_SRC must be a git checkout so the release tag can be verified." >&2
+  exit 1
+fi
+if [[ -d "${SRC}/.git" ]]; then
+  actual="$(git -C "${SRC}" rev-parse HEAD)"
+  tagged="$(git -C "${SRC}" rev-parse "${RELEASE_TAG}^{commit}")"
+  if [[ "${actual}" != "${tagged}" ]]; then
+    echo "HEAD ${actual} is not ${RELEASE_TAG} (${tagged}). Refusing to deploy." >&2
+    exit 1
+  fi
+  echo "Pinned ${RELEASE_TAG} at ${actual}."
 fi
 
-restart_args=()
-for name in "${UNITS[@]}"; do restart_args+=("${name}.service"); done
-systemctl restart "${restart_args[@]}"
-sleep 2
-curl -fsS http://127.0.0.1:41731/api/session >/dev/null
-echo "Hub answered /api/session."
-for name in "${UNITS[@]}"; do
-  systemctl is-active --quiet "${name}.service" || echo "NOT ACTIVE: ${name}.service"
-done
-echo "Rollback: sudo bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+rsync -a --exclude data --exclude shared --exclude .env --exclude .git "${SRC}/" "${STAGE}/"
+echo "Installing and testing the release before production is stopped."
+if fixture; then
+  (cd "${STAGE}" && npm install && npm test)
+else
+  (cd "${STAGE}" && npm install && npm test)
+fi
+
+echo "Stopping the 20 INDUS services."
+stop_units
+
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP="${BACKUP_ROOT}/${STAMP}"
+mkdir -p "${BACKUP_ROOT}"
+chmod 700 "${BACKUP_ROOT}"
+if [[ "$(id -u)" -eq 0 ]]; then
+  chown root:root "${BACKUP_ROOT}"
+fi
+if ! snapshot_install "${BACKUP}"; then
+  echo "Backup failed. Starting services again." >&2
+  start_units
+  exit 1
+fi
+echo "Backup verified: ${BACKUP}"
+
+rsync -a --checksum --delete \
+  --exclude node_modules \
+  --exclude data \
+  --exclude shared \
+  --exclude .env \
+  --exclude .git \
+  "${STAGE}/" "${DEST}/"
+rm -rf "${DEST}/node_modules"
+mkdir -p "${DEST}/node_modules"
+if [[ -d "${STAGE}/node_modules" ]]; then
+  rsync -a "${STAGE}/node_modules/" "${DEST}/node_modules/"
+fi
+if [[ "$(id -u)" -eq 0 ]]; then
+  owner="$(stat -c '%u:%g' "${DEST}/.env")"
+  find "${DEST}" \
+    \( -path "${DEST}/shared" -o -path "${DEST}/shared/*" -o -name data -o -path '*/data/*' -o -name .env \) -prune \
+    -o -exec chown "${owner}" {} +
+fi
+echo "Code and tested dependencies copied. shared/, data, and .env were not replaced."
+
+start_units
+if ! health_all; then
+  echo "A service failed its health check." >&2
+  exit 1
+fi
+echo "All 20 services answered /healthz."
+echo "Rollback without touching newer data: sudo bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
