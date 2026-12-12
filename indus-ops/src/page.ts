@@ -217,7 +217,13 @@ export function hubPage(): string {
         const term = document.getElementById('say-term').value.trim();
         const say = document.getElementById('say-as').value.trim();
         const dictionary = Array.isArray(settings.dictionary) ? settings.dictionary.slice() : [];
-        if (term && say) dictionary.push({ term, say });
+        if (term && say) {
+          const at = dictionary.findIndex(item => String(item.term).toLowerCase() === term.toLowerCase());
+          if (at >= 0) dictionary[at] = { term, say };
+          else dictionary.push({ term, say });
+        }
+        document.getElementById('say-term').value = '';
+        document.getElementById('say-as').value = '';
         const voices = {};
         if (who && who !== 'commander' && pick) voices[who] = pick;
         const saved = await api('/api/voice/settings', { method:'POST', body: JSON.stringify({ language: document.getElementById('lang').value, speed: Number(document.getElementById('speed').value), pauseMs: Number(document.getElementById('pause').value), breathEvery: Number(document.getElementById('breath').value), handsFree: document.getElementById('hands').checked, commanderVoice: 'afzal-v2', voices, dictionary }) });
@@ -252,7 +258,11 @@ export function hubPage(): string {
         document.getElementById('talk').onpointerup = stop;
         document.getElementById('talk').onpointerleave = stop;
       };
+      let speakReader = null;
+      let stopPlayback = false;
       document.getElementById('stop-voice').onclick = async () => {
+        stopPlayback = true;
+        if (speakReader) { try { await speakReader.cancel(); } catch (error) {} speakReader = null; }
         await api('/api/voice/cancel', { method:'POST', body: JSON.stringify({ id: lastId }) });
         const player = document.getElementById('player');
         if (player) { player.pause(); player.removeAttribute('src'); }
@@ -261,7 +271,9 @@ export function hubPage(): string {
         const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
         const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
         const player = document.getElementById('player');
+        player._agent = agent;
         return new Promise((resolve) => {
+          if (stopPlayback) { URL.revokeObjectURL(url); resolve(); return; }
           player.onended = () => { URL.revokeObjectURL(url); resolve(); };
           player.onerror = () => { URL.revokeObjectURL(url); resolve(); };
           player.src = url;
@@ -276,9 +288,9 @@ export function hubPage(): string {
               analyser.getByteTimeDomainData(data);
               let peak = 0;
               for (let i = 0; i < data.length; i += 1) peak = Math.max(peak, Math.abs(data[i] - 128));
-              const card = document.querySelector('[data-agent="'+agent+'"]');
+              const card = document.querySelector('[data-agent="'+player._agent+'"]');
               if (card) card.style.setProperty('--amp', String(peak / 128));
-              if (!player.paused && !player.ended) requestAnimationFrame(tick);
+              if (!player.paused && !player.ended && !stopPlayback) requestAnimationFrame(tick);
             };
             player._tick = tick;
           }
@@ -290,30 +302,39 @@ export function hubPage(): string {
       document.getElementById('audition').onclick = async () => {
         const note = document.getElementById('voice-note');
         note.className = 'sub'; note.textContent = '';
+        stopPlayback = false;
         const agent = document.getElementById('who').value;
         try {
           const headers = { 'content-type': 'application/json' };
           if (csrf) headers['x-csrf-token'] = csrf;
           const response = await fetch('/api/voice/speak/stream', { method:'POST', headers, body: JSON.stringify({ agent, text: document.getElementById('line').value, mood: document.getElementById('mood').value, priority: 'owner' }) });
-          if (!response.ok || !response.body) throw new Error('Speech failed.');
+          if (!response.ok) {
+            const failed = await response.text();
+            let message = 'Speech failed.';
+            try { const event = JSON.parse(failed.trim().split('\\n').pop()); if (event.error) message = event.error; } catch (error) {}
+            throw new Error(message);
+          }
+          if (!response.body) throw new Error('Speech failed.');
           const reader = response.body.getReader();
+          speakReader = reader;
           const decoder = new TextDecoder();
           let pending = '';
           let reason = '';
-          while (true) {
+          while (!stopPlayback) {
             const step = await reader.read();
             pending += decoder.decode(step.value || new Uint8Array(), { stream: !step.done });
             const lines = pending.split('\\n');
             pending = lines.pop() || '';
             for (const line of lines) {
-              if (!line.trim()) continue;
+              if (!line.trim() || stopPlayback) continue;
               const event = JSON.parse(line);
               if (event.type === 'error') throw new Error(event.error);
-              if (event.type === 'done') { lastId = event.id || lastId; reason = event.reason || reason; }
+              if (event.type === 'start' || event.type === 'done') { lastId = event.id || lastId; if (event.reason) reason = event.reason; }
               if (event.type === 'chunk' && event.chunk && event.chunk.wavBase64) await playClip(event.chunk.wavBase64, agent);
             }
             if (step.done) break;
           }
+          speakReader = null;
           note.textContent = reason || 'No audio was produced.';
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
       };

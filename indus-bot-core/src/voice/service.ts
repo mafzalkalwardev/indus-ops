@@ -258,7 +258,16 @@ export function createVoiceService(options: {
         commanderVoice: AFZAL_V2,
       };
       const incoming = nextDictionary || patch.dictionary;
-      if (incoming) dictionary = incoming.filter((entry) => entry && /^[A-Za-z][A-Za-z0-9 .-]{0,40}$/.test(entry.term) && entry.say && entry.say.length <= 80).slice(0, 40);
+      if (incoming) {
+        const next: Pronunciation[] = [];
+        for (const entry of incoming) {
+          if (!entry || !/^[A-Za-z][A-Za-z0-9 .-]{0,40}$/.test(entry.term) || !entry.say || entry.say.length > 80) continue;
+          const at = next.findIndex((item) => item.term.toLowerCase() === entry.term.toLowerCase());
+          if (at >= 0) next[at] = { term: entry.term, say: entry.say };
+          else next.push({ term: entry.term, say: entry.say });
+        }
+        dictionary = next.slice(0, 40);
+      }
       if (patch.voices) {
         for (const [agent, voiceId] of Object.entries(patch.voices)) {
           if (agent === 'commander') continue;
@@ -268,13 +277,14 @@ export function createVoiceService(options: {
       return this.settings();
     },
     history() { return history.map((item) => ({ id: item.id, agent: item.agent, spoken: item.spoken, reason: item.reason, durationMs: item.durationMs })); },
-    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; onChunk?: (chunk: VoiceChunk) => void }) {
+    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; onChunk?: (chunk: VoiceChunk) => void; onStart?: (id: string) => void }) {
       const base = voiceFor(input.agent);
       const agent = base ? spokenVoice(base) : null;
       if (!agent) return Promise.reject(new Error('Unknown agent voice.'));
       const text = String(input.text || '').trim();
       if (!text || text.length > 2000) return Promise.reject(new Error('Speech needs 1 to 2000 characters.'));
       const id = randomBytes(8).toString('hex');
+      input.onStart?.(id);
       const abort = new AbortController();
       const priority = input.priority ?? (input.agent === 'commander' ? 1 : 2);
       const job: Job = {

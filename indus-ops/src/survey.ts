@@ -4,7 +4,11 @@ import { decryptString, encryptString } from '@indus/bot-core';
 type Sqlite = InstanceType<typeof Database>;
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const PHONE = /\b\d{3}[-. ]\d{3}[-. ]\d{4}\b/;
+
+function hasPhone(text: string): boolean {
+  const compact = text.replace(/[\s().-]/g, '');
+  return /(?:\+|00)\d{8,15}(?!\d)/.test(compact) || /(?:^|\D)\d{10,15}(?!\d)/.test(compact);
+}
 const BANNED_KEY = /respondent|participant|email|e-mail|phone|full.?name|^name$|user.?id|\bip\b|address/i;
 
 export type SurveyFinding = {
@@ -48,7 +52,7 @@ export function importSurveyFindings(db: Sqlite, key: Buffer, input: { ownerAppr
     const standing = finding?.standing;
     const confidence = Number(finding?.confidence);
     if (!statement || (standing !== 'opinion' && standing !== 'fact')) return { ok: false, error: 'Each finding needs a statement and a standing of opinion or fact.' };
-    if (EMAIL.test(statement) || PHONE.test(statement)) return { ok: false, error: 'A finding cannot contain an email address or a phone number.' };
+    if (EMAIL.test(statement) || hasPhone(statement)) return { ok: false, error: 'A finding cannot contain an email address or a phone number.' };
     if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) return { ok: false, error: 'Confidence must be between 0 and 1.' };
     clean.push({ statement, standing, confidence });
   }

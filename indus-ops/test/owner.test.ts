@@ -40,11 +40,14 @@ it('imports only owner-approved anonymized findings', () => {
   const db = new Database(':memory:');
   expect(importSurveyFindings(db, key, { ownerApproved: false, findings: [{ statement: 'Owners prefer short answers.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(false);
   expect(importSurveyFindings(db, key, { ownerApproved: true, respondentEmail: 'a@b.c', findings: [{ statement: 'Short answers.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(false);
+  expect(importSurveyFindings(db, key, { ownerApproved: true, findings: [{ statement: 'Call +92 300 1234567 or 0300-1234567.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(false);
+  expect(importSurveyFindings(db, key, { ownerApproved: true, findings: [{ statement: 'Reach (021) 111-222-333.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(false);
   const saved = importSurveyFindings(db, key, { ownerApproved: true, findings: [{ statement: 'Consolidated respondents prefer a direct explanation.', standing: 'opinion', confidence: 0.6 }, { statement: 'The public profile name is Muhammad Afzal Kalwar.', standing: 'fact', confidence: 1 }] });
   expect(saved.ok).toBe(true);
   const rows = readSurveyFindings(db, key);
   expect(rows.map((row) => row.standing)).toEqual(['fact', 'opinion']);
   expect(rows.find((row) => row.standing === 'opinion')?.label).toContain('not a verified fact');
+  expect(importSurveyFindings(db, key, { ownerApproved: true, findings: [{ statement: 'Use two or three sentences.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(true);
   const stored = db.prepare(`SELECT statement_enc FROM survey_findings`).all() as { statement_enc: string }[];
   expect(stored.every((row) => !row.statement_enc.includes('direct explanation'))).toBe(true);
   recordTurn(db, { agent: 'commander', role: 'owner', text: 'Check the host.', detail: 'typed' });

@@ -62,13 +62,14 @@ export function registerVoiceRoutes(app: Express, deps: {
     res.json(settings);
   });
 
-  function speakInput(req: Request, onChunk?: (chunk: unknown) => void) {
+  function speakInput(req: Request, onChunk?: (chunk: unknown) => void, onStart?: (id: string) => void) {
     return {
       agent: String(req.body?.agent || ''),
       text: String(req.body?.text || ''),
       mood: req.body?.mood,
       priority: req.body?.priority === 'owner' ? 0 : undefined,
       onChunk,
+      onStart,
     };
   }
 
@@ -95,6 +96,8 @@ export function registerVoiceRoutes(app: Express, deps: {
       const text = String(req.body?.text || '');
       const result = await deps.voice.speak(speakInput(req, (chunk) => {
         res.write(`${JSON.stringify({ type: 'chunk', chunk })}\n`);
+      }, (id) => {
+        res.write(`${JSON.stringify({ type: 'start', id })}\n`);
       }));
       rememberSpeech(String(req.body?.agent || result.agent), text, result.reason);
       res.write(`${JSON.stringify({ type: 'done', id: result.id, agent: result.agent, spoken: result.spoken, cancelled: result.cancelled, reason: result.reason })}\n`);
