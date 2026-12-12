@@ -60,11 +60,17 @@ export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
     if (task.status !== 'queued' && task.status !== 'retry') continue;
     const gate = checkActions(task.actions, task.approvals, task.id);
     if (!gate.ok) {
+      const status = gate.error ? 'failed' : 'needs_approval';
       const updated = queue.update(task.id, {
-        status: gate.error ? 'failed' : 'needs_approval',
+        status,
         result: { summary: gate.error || `Blocked until the owner approves: ${gate.blocked.join(', ')}.` },
       });
-      audit.append({ type: 'needs_approval', project: queue.project, taskId: task.id, blocked: gate.blocked || [] });
+      audit.append({
+        type: status,
+        project: queue.project,
+        taskId: task.id,
+        ...(status === 'needs_approval' ? { blocked: gate.blocked } : {}),
+      });
       publish(outbox, updated);
       ran.push(updated);
       continue;

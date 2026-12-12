@@ -177,6 +177,9 @@ test('an unknown action fails and a grant does not queue it again', () => {
   const { queue, audit } = harness();
   const { task } = queue.enqueue(job('bad', { actions: ['explode'] }));
   assert.equal(runOnce({ queue, audit, adapter: createMockAdapter() }).ran[0].status, 'failed');
+  const auditRow = JSON.parse(readFileSync(audit.file, 'utf8').trim().split('\n').at(-1));
+  assert.equal(auditRow.type, 'failed');
+  assert.equal(auditRow.blocked, undefined);
   const granted = queue.grant(task.id, 'deploy', 'mafzalkalwardev');
   assert.equal(granted.ok, false);
   assert.equal(queue.read().tasks[0].status, 'failed');
