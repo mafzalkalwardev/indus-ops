@@ -74,13 +74,14 @@ async function run(ctx: TaskContext): Promise<TaskResult> {
 }
 
 async function plan(ctx: TaskContext): Promise<TaskResult> {
-  const headers = { authorization: `Bearer ${ctx.db ? process.env.INDUS_BOT_TOKEN || 'dev-bot-token' : ''}` };
+  const hubHeaders = { authorization: `Bearer ${process.env.INDUS_COMMANDER_TOKEN || ''}`, 'x-indus-bot': 'commander' };
+  const botHeaders = { authorization: `Bearer ${process.env.INDUS_BOT_TOKEN || ''}` };
   const hub = process.env.HUB_URL || 'http://127.0.0.1:41731';
   const scheduler = process.env.SCHEDULER_URL || 'http://127.0.0.1:41748';
   note(ctx.db, 'Reading the fleet and the goals.');
   let paused = false;
   try {
-    const state = await fetch(new URL('/api/internal/state', scheduler), { headers, signal: AbortSignal.timeout(3000) });
+    const state = await fetch(new URL('/api/internal/state', scheduler), { headers: botHeaders, signal: AbortSignal.timeout(3000) });
     if (state.ok) paused = Boolean((await state.json() as { paused?: boolean }).paused);
   } catch { /* first boot */ }
   if (paused) {
@@ -89,14 +90,14 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   }
   let fleet: { id: string; name: string; base_url: string }[] = [];
   try {
-    const response = await fetch(new URL('/api/internal/fleet', hub), { headers, signal: AbortSignal.timeout(3000) });
+    const response = await fetch(new URL('/api/internal/fleet', hub), { headers: hubHeaders, signal: AbortSignal.timeout(3000) });
     if (response.ok) fleet = ((await response.json()) as { bots: typeof fleet }).bots;
   } catch { /* empty fleet */ }
   const known = fleet.map((bot) => bot.id);
   const snapshots = [];
   for (const bot of fleet.slice(0, 20)) {
     try {
-      const response = await fetch(new URL('/api/internal/state', bot.base_url), { headers, signal: AbortSignal.timeout(2500) });
+      const response = await fetch(new URL('/api/internal/state', bot.base_url), { headers: botHeaders, signal: AbortSignal.timeout(2500) });
       if (response.ok) {
         const state = await response.json() as { lastSummary?: string; pendingApprovals?: number; status?: string };
         snapshots.push(`${bot.id}: ${state.status || 'idle'}, pending ${state.pendingApprovals || 0}, ${state.lastSummary || 'no result'}`);
@@ -106,7 +107,7 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   note(ctx.db, snapshots.join(' | ') || 'No bots have registered yet.');
   let events = 'none';
   try {
-    const response = await fetch(new URL('/api/internal/events', hub), { headers, signal: AbortSignal.timeout(3000) });
+    const response = await fetch(new URL('/api/internal/events', hub), { headers: hubHeaders, signal: AbortSignal.timeout(3000) });
     if (response.ok) {
       const trace = await response.json() as { events?: { name: string; bot_id: string }[] };
       const lines = (trace.events || []).map((event) => `${event.bot_id} announced ${event.name}`);
@@ -134,7 +135,7 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   let queued = 0;
   const mission = await fetch(new URL('/api/internal/missions', hub), {
     method: 'POST',
-    headers: { ...headers, 'content-type': 'application/json' },
+    headers: { ...hubHeaders, 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'Daily plan', actor: 'commander', actions: prepared.accepted.filter((action) => action.botId !== 'commander'), depth: 0, model: '', durationMs: 0 }),
     signal: AbortSignal.timeout(4000),
   }).catch(() => null);

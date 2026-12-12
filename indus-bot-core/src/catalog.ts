@@ -262,7 +262,7 @@ export async function emitEvent(
   try {
     const response = await fetchImpl(new URL('/api/internal/events', hub), {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-indus-bot': botId },
       body: JSON.stringify({ botId, name, payload, eventId, dryRun: false }),
       signal: AbortSignal.timeout(3000),
     });

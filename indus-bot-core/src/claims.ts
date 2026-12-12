@@ -4,10 +4,10 @@ function sentences(text: string): string[] {
   return (text.match(SENTENCE) || []).map((part) => part.trim()).filter(Boolean);
 }
 
-const NEGATION = /\b(not|no|none|never|without|wasn.t|weren.t|didn.t|cannot|can.t)\b/i;
+const NEGATION = /\b(not|no|none|never|nothing|without|wasn.t|weren.t|didn.t|cannot|can.t)\b/i;
 
 function clauses(sentence: string): string[] {
-  return sentence.split(/\s*(?:;|\band\b|\bbut\b|\bwhile\b|\balthough\b)\s*/i).map((part) => part.trim()).filter(Boolean);
+  return sentence.split(/\s*(?:,|;|\band\b|\bbut\b|\bwhile\b|\balthough\b)\s*/i).map((part) => part.trim()).filter(Boolean);
 }
 
 function deniedBefore(clause: string, verb: RegExp): boolean {
@@ -21,13 +21,22 @@ export function unsupportedClaims(text: string): string[] {
   const emailVerb = /\b(sent|delivered|replied)\b/i;
   const logVerb = /\b(review(?:ing|ed)?|checked|reading)\b/i;
   const shipVerb = /\b(deployed|restored|published|posted)\b/i;
+  const hit = (clause: string) => {
+    const email = /\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(clause) && !deniedBefore(clause, emailVerb);
+    const logs = /\blogs?\b/i.test(clause) && logVerb.test(clause) && !deniedBefore(clause, logVerb);
+    const shipped = shipVerb.test(clause) && !deniedBefore(clause, shipVerb);
+    return email || logs || shipped;
+  };
   for (const sentence of sentences(text)) {
-    for (const clause of clauses(sentence)) {
-      const email = /\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(clause) && !deniedBefore(clause, emailVerb);
-      const logs = /\blogs?\b/i.test(clause) && logVerb.test(clause) && !deniedBefore(clause, logVerb);
-      const shipped = shipVerb.test(clause) && !deniedBefore(clause, shipVerb);
-      if (email || logs || shipped) found.push(clause);
-    }
+    const parts = clauses(sentence);
+    parts.forEach((clause, index) => {
+      if (hit(clause)) found.push(clause);
+      const next = parts[index + 1];
+      if (!next || hit(clause) || hit(next)) return;
+      const email = /\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(next) && !deniedBefore(next, emailVerb);
+      const logs = /\blogs?\b/i.test(clause) && logVerb.test(next) && !deniedBefore(next, logVerb);
+      if (email || logs) found.push(`${clause}, ${next}`);
+    });
   }
   return found;
 }

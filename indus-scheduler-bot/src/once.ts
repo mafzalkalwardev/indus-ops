@@ -84,7 +84,7 @@ export async function reportJobResult(
   if (!hub || !token) throw new Error('Hub is not configured, so the job result was not recorded.');
   const response = await fetchImpl(new URL('/api/internal/dispatches/result', hub), {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-indus-bot': 'scheduler' },
     body: JSON.stringify({ idempotencyKey, jobId: job.id, status, error: error.slice(0, 500), retries, evidence: evidence.slice(0, 500) }),
     signal: AbortSignal.timeout(3000),
   });

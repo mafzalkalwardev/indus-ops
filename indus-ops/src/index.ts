@@ -17,6 +17,7 @@ import { hostSample } from './host';
 import { recall, recentInference, recordInference, remember } from './memory';
 import { cancelWorkflow, createMission, dispatchReady, requestAssist } from './missions';
 import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, setOpsFlag, type JobPoster } from './orchestration';
+import { fleetIdentity } from './fleet-auth';
 import { hubPage } from './page';
 
 const env = process.env;
@@ -169,9 +170,20 @@ app.use('/bots/:name', (req, res) => {
 
 app.use(express.json({ limit: '256kb' }));
 
+function identity(req: express.Request) {
+  return fleetIdentity({
+    authorization: req.get('authorization') || undefined,
+    botHeader: req.get('x-indus-bot') || undefined,
+    fleetToken: token,
+    commanderToken: env.INDUS_COMMANDER_TOKEN || '',
+  });
+}
+
 app.post('/api/internal/register', (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
   const body = req.body || {};
+  if (String(body.id || '') !== who.botId) return res.status(403).json({ error: 'A bot can only register itself.' });
   db.prepare(`INSERT INTO registry (id, name, description, base_url, version, capabilities, accent, seen_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, base_url=excluded.base_url,
@@ -223,7 +235,9 @@ async function schedulerGate(): Promise<{ baseUrl: string | null; paused: boolea
 }
 
 app.post('/api/internal/events', async (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  if (String(req.body?.botId || '') !== who.botId) return res.status(403).json({ error: 'A bot can only announce its own events.' });
   const gate = await schedulerGate();
   const result = await acceptEvent(db, {
     name: String(req.body?.name || ''),
@@ -241,7 +255,9 @@ app.post('/api/internal/events', async (req, res) => {
 });
 
 app.post('/api/internal/dispatches/result', async (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  if (who.botId !== 'scheduler') return res.status(403).json({ error: 'Only the scheduler can record a job result.' });
   const status = req.body?.status;
   if (status !== 'done' && status !== 'error' && status !== 'retry') return res.status(400).json({ error: 'Result needs a done, retry, or error status.' });
   const result = recordDispatchResult(db, {
@@ -264,8 +280,10 @@ app.post('/api/internal/dispatches/result', async (req, res) => {
 });
 
 app.post('/api/internal/missions', async (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
-  const mission = createMission(db, { title: req.body?.title, actor: req.body?.actor, actions: req.body?.actions, depth: Number(req.body?.depth || 0) });
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  if (String(req.body?.actor || '') !== who.botId) return res.status(403).json({ error: 'A bot can only open a mission as itself.' });
+  const mission = createMission(db, { title: req.body?.title, actor: who.botId, actions: req.body?.actions, depth: Number(req.body?.depth || 0) });
   if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
   if (req.body?.model) recordInference(db, { role: 'plan', model: String(req.body.model), durationMs: Number(req.body.durationMs || 0), ok: true, detail: 'Commander plan' });
   const gate = await schedulerGate();
@@ -278,8 +296,10 @@ app.post('/api/internal/missions', async (req, res) => {
 });
 
 app.post('/api/internal/assist', async (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
-  const mission = requestAssist(db, { from: req.body?.from, to: req.body?.to, task: req.body?.task, reason: req.body?.reason, depth: Number(req.body?.depth || 0) });
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  if (String(req.body?.from || '') !== who.botId) return res.status(403).json({ error: 'A bot can only request help as itself.' });
+  const mission = requestAssist(db, { from: who.botId, to: req.body?.to, task: req.body?.task, reason: req.body?.reason, depth: Number(req.body?.depth || 0) });
   if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
   const gate = await schedulerGate();
   const ready = gate.available && !gate.paused && gate.baseUrl ? await dispatchReady(db, mission.workflowId, jobPoster(gate.baseUrl)) : { queued: 0, cancelJobIds: [] as number[] };
@@ -289,26 +309,35 @@ app.post('/api/internal/assist', async (req, res) => {
 });
 
 app.post('/api/internal/memory', (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
-  const actor = String(req.body?.actor || req.body?.botId || '');
-  const saved = remember(db, req.body || {}, actor);
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  const saved = remember(db, { ...(req.body || {}), botId: who.botId }, who.botId);
   if (!saved.ok) return res.status(400).json({ error: saved.error });
   res.status(201).json(saved);
 });
 
 app.get('/api/internal/memory/search', (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
-  const memories = recall(db, { q: String(req.query.q || ''), project: String(req.query.project || ''), namespace: String(req.query.namespace || ''), reader: String(req.query.reader || '') });
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  const memories = recall(db, { q: String(req.query.q || ''), project: String(req.query.project || ''), namespace: String(req.query.namespace || ''), reader: who.botId });
   res.json({ memories });
 });
 
+function fleetOrCommander(req: express.Request): boolean {
+  const presented = bearer(req.get('authorization'));
+  if (!presented) return false;
+  if (safeEqual(presented, token)) return true;
+  const commanderToken = env.INDUS_COMMANDER_TOKEN || '';
+  return Boolean(commanderToken) && commanderToken !== token && safeEqual(presented, commanderToken);
+}
+
 app.get('/api/internal/events', (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  if (!fleetOrCommander(req)) return res.status(401).json({ error: 'Missing bot token.' });
   res.json(recentTrace(db));
 });
 
 app.get('/api/internal/fleet', (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  if (!fleetOrCommander(req)) return res.status(401).json({ error: 'Missing bot token.' });
   res.json({ bots: bots() });
 });
 

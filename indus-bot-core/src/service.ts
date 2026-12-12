@@ -317,7 +317,7 @@ export function createBotService(opts: BotOptions) {
       recall: async (query) => {
         if (!env.HUB_URL || !env.INDUS_BOT_TOKEN) return [];
         const response = await fetchImpl(new URL(`/api/internal/memory/search?q=${encodeURIComponent(query.slice(0, 200))}&reader=${opts.id}`, env.HUB_URL), {
-          headers: { authorization: `Bearer ${token}` },
+          headers: { authorization: `Bearer ${token}`, 'x-indus-bot': opts.id },
           signal: AbortSignal.timeout(2000),
         }).catch(() => null);
         if (!response?.ok) return [];
@@ -529,7 +529,7 @@ export function createBotService(opts: BotOptions) {
     });
     if (delivered.failed) log(null, 'warn', `Event outbox still has ${delivered.failed} event${delivered.failed === 1 ? '' : 's'} to send.`);
     const base = `http://127.0.0.1:${port}`;
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-indus-bot': opts.id };
     if (env.HUB_URL) {
       await fetch(new URL('/api/internal/register', env.HUB_URL), {
         method: 'POST',
