@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { allowedFromCatalog } from '@indus/bot-core';
-import { preparePlan } from '../src/plan';
+import { preparePlan, queueWithoutMission } from '../src/plan';
 
 it('drops public work and falls back to checks', () => {
   const result = preparePlan({
@@ -30,6 +30,12 @@ it('rejects a claim that mail was already sent', () => {
   expect(result.reasoning).toContain('Execution claims were rejected');
   expect(result.reasoning).not.toContain('I sent the emails');
   expect(result.accepted.map((action) => action.task)).toEqual(['check']);
+});
+
+it('keeps a 409 off the scheduler and still queues after a 400', () => {
+  expect(queueWithoutMission(409)).toBe(false);
+  expect(queueWithoutMission(400)).toBe(true);
+  expect(queueWithoutMission(null)).toBe(true);
 });
 
 it('does not call the approval API', () => {

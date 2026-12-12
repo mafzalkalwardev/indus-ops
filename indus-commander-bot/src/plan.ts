@@ -42,3 +42,9 @@ export function preparePlan(raw: unknown, known: string[], allowed: Record<strin
   }
   return { ...filtered, reasoning };
 }
+
+// 409 is emergency stop or a mission the hub already stored. Other refusals,
+// including a 400 for plan shape, still go to the scheduler so the checks run.
+export function queueWithoutMission(status: number | null): boolean {
+  return status !== 409;
+}
