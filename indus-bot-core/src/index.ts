@@ -5,6 +5,7 @@ export { llmConfig, smtpConfig, loopbackHost } from './env';
 export type { LlmConfig, SmtpConfig } from './env';
 export { completeLlm, withLlmLock, llmHealth } from './llm';
 export { clip, extractJson, asString, asNumber, asBool, asList, fetchText, execCommand, sendMail, bearer } from './http';
+export { chooseModel, fallbackModel, parseInstalled, modelInstalled, INFERENCE_CONCURRENCY } from './models';
 export { catalogFor, catalogMenu, allowedFromCatalog, reactionsFor, emitEvent, screenEvent, eventIdFor, FLEET_CATALOG, EVENT_TYPES } from './catalog';
 export type { TaskRisk, TaskSpec, ScreenedEvent, EventPostResult } from './catalog';
 export { ensureOutbox, saveOutbox, deliverOutbox, outboxBackoffMs } from './outbox';

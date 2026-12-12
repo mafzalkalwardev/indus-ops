@@ -12,7 +12,10 @@ import {
   signSso,
   verifyPassword,
 } from '@indus/bot-core';
-import { acceptEvent, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, type JobPoster } from './orchestration';
+import { hostSample } from './host';
+import { recall, recentInference, recordInference, remember } from './memory';
+import { cancelWorkflow, createMission, dispatchReady, requestAssist } from './missions';
+import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, setOpsFlag, type JobPoster } from './orchestration';
 import { hubPage } from './page';
 
 const env = process.env;
@@ -235,7 +238,7 @@ app.post('/api/internal/events', async (req, res) => {
   res.status(result.status).json({ ok: result.status === 200 || result.status === 201, ...result });
 });
 
-app.post('/api/internal/dispatches/result', (req, res) => {
+app.post('/api/internal/dispatches/result', async (req, res) => {
   if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
   const status = req.body?.status;
   if (status !== 'done' && status !== 'error' && status !== 'retry') return res.status(400).json({ error: 'Result needs a done, retry, or error status.' });
@@ -247,7 +250,46 @@ app.post('/api/internal/dispatches/result', (req, res) => {
     retries: Number(req.body?.retries || 0),
   });
   if (!result.ok) return res.status(404).json(result);
+  if (result.workflowId && status === 'done' && opsFlag(db, 'emergency') !== '1') {
+    const gate = await schedulerGate();
+    if (gate.available && !gate.paused && gate.baseUrl) await dispatchReady(db, result.workflowId, jobPoster(gate.baseUrl));
+  }
   res.json(result);
+});
+
+app.post('/api/internal/missions', async (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const mission = createMission(db, { title: req.body?.title, actor: req.body?.actor, actions: req.body?.actions, depth: Number(req.body?.depth || 0) });
+  if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
+  if (req.body?.model) recordInference(db, { role: 'plan', model: String(req.body.model), durationMs: Number(req.body.durationMs || 0), ok: true, detail: 'Commander plan' });
+  const gate = await schedulerGate();
+  const queued = gate.available && !gate.paused && gate.baseUrl && opsFlag(db, 'emergency') !== '1'
+    ? await dispatchReady(db, mission.workflowId, jobPoster(gate.baseUrl))
+    : 0;
+  res.status(201).json({ ...mission, queued });
+});
+
+app.post('/api/internal/assist', async (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const mission = requestAssist(db, { from: req.body?.from, to: req.body?.to, task: req.body?.task, reason: req.body?.reason, depth: Number(req.body?.depth || 0) });
+  if (!mission.ok) return res.status(mission.status).json({ error: mission.error });
+  const gate = await schedulerGate();
+  const queued = gate.available && !gate.paused && gate.baseUrl ? await dispatchReady(db, mission.workflowId, jobPoster(gate.baseUrl)) : 0;
+  res.status(201).json({ ...mission, queued });
+});
+
+app.post('/api/internal/memory', (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const actor = String(req.body?.actor || req.body?.botId || '');
+  const saved = remember(db, req.body || {}, actor);
+  if (!saved.ok) return res.status(400).json({ error: saved.error });
+  res.status(201).json(saved);
+});
+
+app.get('/api/internal/memory/search', (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const memories = recall(db, { q: String(req.query.q || ''), project: String(req.query.project || ''), namespace: String(req.query.namespace || ''), reader: String(req.query.reader || '') });
+  res.json({ memories });
 });
 
 app.get('/api/internal/events', (req, res) => {
@@ -368,6 +410,50 @@ app.post('/api/instruct', requireUser, async (req, res) => {
   });
   const body = await response.json().catch(() => ({}));
   res.status(response.status).json(body);
+});
+
+app.get('/api/missions', requireUser, (_req, res) => {
+  const trace = recentTrace(db, 20);
+  const audit = db.prepare(`SELECT at, actor, action, ref, detail FROM audit ORDER BY id DESC LIMIT 20`).all();
+  res.json({ emergency: opsFlag(db, 'emergency') === '1', ...trace, audit, inference: recentInference(db), host: hostSample() });
+});
+
+app.post('/api/control', requireUser, async (req, res) => {
+  const action = String(req.body?.action || '');
+  if (action === 'stop') {
+    setOpsFlag(db, 'emergency', '1');
+    return res.json({ emergency: true });
+  }
+  if (action === 'clear') {
+    setOpsFlag(db, 'emergency', '0');
+    return res.json({ emergency: false });
+  }
+  const gate = await schedulerGate();
+  if (!gate.baseUrl) return res.status(503).json({ error: 'Scheduler is not registered yet.' });
+  if (action !== 'pause' && action !== 'resume') return res.status(400).json({ error: 'Unknown control.' });
+  const response = await fetch(new URL(action === 'pause' ? '/api/internal/pause' : '/api/internal/resume', gate.baseUrl), {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(3000),
+  });
+  const body = await response.json().catch(() => ({}));
+  res.status(response.status).json(body);
+});
+
+app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
+  const result = cancelWorkflow(db, Number(req.params.id), 'owner');
+  if (!result.ok) return res.status(400).json(result);
+  const gate = await schedulerGate();
+  if (gate.baseUrl) {
+    for (const id of result.jobIds) {
+      await fetch(new URL(`/api/internal/jobs/${id}/cancel`, gate.baseUrl), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => undefined);
+    }
+  }
+  res.json(result);
 });
 
 app.get('/', (_req, res) => res.type('html').send(hubPage()));

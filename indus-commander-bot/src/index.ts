@@ -117,9 +117,12 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   const goals = String(ctx.settings.goals || '');
   let parsed: unknown = {};
   try {
+    const memories = ctx.recall ? await ctx.recall(goals || 'fleet goals') : [];
+    const memoryLines = memories.map((item) => `${item.source}: ${item.title} — ${item.body}`).join('\n');
     const reply = await ctx.llm(
-      `You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason}. You may only use tasks from this menu:\n${catalogMenu(menuBots)}\nA task that is not on the menu is rejected. Never choose publish, send, deploy, approve, or restore.`,
-      `Goals:\n${goals}\n\nFleet:\n${snapshots.join('\n')}\n\nRecent events:\n${events}\n\nWrite the daily plan.`,
+      `You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason, dependsOn}. dependsOn is an array of earlier action indexes. You may only use tasks from this menu:\n${catalogMenu(menuBots)}\nA task that is not on the menu is rejected. Never choose publish, send, deploy, approve, or restore. Do not include shell commands.`,
+      `Goals:\n${goals}\n\nFleet:\n${snapshots.join('\n')}\n\nRecent events:\n${events}\n\nRemembered notes:\n${memoryLines || 'none'}\n\nWrite the daily plan.`,
+      'plan',
     );
     parsed = extractJson(reply.text);
     note(ctx.db, `Model answered in ${reply.durationMs} ms.`);
@@ -129,17 +132,29 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   const prepared = preparePlan(parsed, menuBots, allowedFromCatalog(menuBots));
   note(ctx.db, prepared.reasoning);
   let queued = 0;
-  for (const action of prepared.accepted) {
-    if (action.botId === 'commander') continue;
-    const response = await fetch(new URL('/api/internal/jobs', scheduler), {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ botId: action.botId, task: action.task, group: action.task === 'render' ? 'video' : 'llm', payload: action.payload || {}, runAt: new Date().toISOString() }),
-    }).catch(() => null);
-    if (response?.ok) {
-      queued += 1;
-      note(ctx.db, `Queued ${action.botId} ${action.task}: ${action.reason}`);
-    } else note(ctx.db, `Could not queue ${action.botId}. It may not have registered.`);
+  const mission = await fetch(new URL('/api/internal/missions', hub), {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Daily plan', actor: 'commander', actions: prepared.accepted.filter((action) => action.botId !== 'commander'), depth: 0, model: '', durationMs: 0 }),
+    signal: AbortSignal.timeout(4000),
+  }).catch(() => null);
+  if (mission?.ok) {
+    const body = await mission.json() as { workflowId?: number; queued?: number };
+    queued = Number(body.queued || prepared.accepted.length);
+    note(ctx.db, `Mission ${body.workflowId ?? ''} queued ${queued} task${queued === 1 ? '' : 's'}.`);
+  } else {
+    for (const action of prepared.accepted) {
+      if (action.botId === 'commander') continue;
+      const response = await fetch(new URL('/api/internal/jobs', scheduler), {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ botId: action.botId, task: action.task, group: action.task === 'render' ? 'video' : 'llm', payload: action.payload || {}, runAt: new Date().toISOString() }),
+      }).catch(() => null);
+      if (response?.ok) {
+        queued += 1;
+        note(ctx.db, `Queued ${action.botId} ${action.task}: ${action.reason}`);
+      } else note(ctx.db, `Could not queue ${action.botId}. It may not have registered.`);
+    }
   }
   ctx.db.prepare(`INSERT INTO decisions (at, reasoning, actions_json, rejected_json) VALUES (?, ?, ?, ?)`)
     .run(new Date().toISOString(), prepared.reasoning, JSON.stringify(prepared.accepted), JSON.stringify(prepared.rejected));

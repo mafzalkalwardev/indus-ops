@@ -8,6 +8,7 @@ import { bearer } from './http';
 import { completeLlm, llmHealth, withLlmLock } from './llm';
 import type { FieldSpec } from './protocol';
 import { catalogFor } from './catalog';
+import { chooseModel, parseInstalled } from './models';
 import { deliverOutbox, saveOutbox } from './outbox';
 import { renderBotPage } from './ui';
 
@@ -37,7 +38,8 @@ export type TaskContext = {
   dryRun: boolean;
   settings: Record<string, unknown>;
   log: (level: 'info' | 'warn' | 'error', message: string) => void;
-  llm: (system: string, user: string) => Promise<{ text: string; model: string; durationMs: number }>;
+  llm: (system: string, user: string, role?: 'light' | 'plan') => Promise<{ text: string; model: string; durationMs: number }>;
+  recall?: (query: string) => Promise<{ title: string; body: string; source: string }[]>;
   propose: (draft: Proposal) => number;
   fetch: typeof fetch;
   now: Date;
@@ -265,10 +267,32 @@ export function createBotService(opts: BotOptions) {
       dryRun: job.dry_run === 1,
       settings: readSettings(),
       log: (level, message) => log(job.id, level, message),
-      llm: async (system, user) => withLlmLock(sharedDir, `${opts.id}:${process.pid}`, llm().timeoutMs, () => completeLlm(llm(), [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ])),
+      llm: async (system, user, role) => withLlmLock(sharedDir, `${opts.id}:${process.pid}`, llm().timeoutMs, async () => {
+        const config = llm();
+        let model = config.model;
+        if (role === 'plan') {
+          let installed: string[] = [];
+          try {
+            const tags = await fetchImpl(new URL('/api/tags', config.baseUrl), { signal: AbortSignal.timeout(2000) });
+            if (tags.ok) installed = parseInstalled(await tags.json());
+          } catch { /* discovery stays empty and the light model is used */ }
+          model = chooseModel(env, installed, 'plan').model;
+        }
+        return completeLlm({ ...config, model }, [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ]);
+      }),
+      recall: async (query) => {
+        if (!env.HUB_URL || !env.INDUS_BOT_TOKEN) return [];
+        const response = await fetchImpl(new URL(`/api/internal/memory/search?q=${encodeURIComponent(query.slice(0, 200))}&reader=${opts.id}`, env.HUB_URL), {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(2000),
+        }).catch(() => null);
+        if (!response?.ok) return [];
+        const body = await response.json() as { memories?: { title?: string; body?: string; source?: string }[] };
+        return (body.memories || []).slice(0, 5).map((item) => ({ title: String(item.title || ''), body: String(item.body || ''), source: String(item.source || '') }));
+      },
       propose,
       fetch: fetchImpl,
       now: new Date(),

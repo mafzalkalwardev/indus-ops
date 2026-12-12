@@ -84,7 +84,7 @@ export function hubPage(): string {
     function shell(title, body, active){
       clearInterval(timer);
       const tab = (id, label, extra) => '<button type="button" data-go="'+id+'"'+(active===id?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';
-      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Overview')+tab('inbox','Inbox',badge())+tab('instruct','Instruct')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
+      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Overview')+tab('missions','Missions')+tab('inbox','Inbox',badge())+tab('instruct','Instruct')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => show(btn.dataset.go));
       const out = document.getElementById('out');
       if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
@@ -126,6 +126,7 @@ export function hubPage(): string {
     async function show(name){
       try {
         if (name === 'inbox') return await inbox();
+        if (name === 'missions') return await missions();
         if (name === 'instruct') return await instruct();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
@@ -147,6 +148,26 @@ export function hubPage(): string {
           inbox();
         } catch (error) { card.querySelectorAll('button').forEach(b => b.disabled = false); alert(error.message); }
       });
+    }
+    async function missions(){
+      const data = await api('/api/missions');
+      const host = data.host || {};
+      const mem = host.memory ? host.memory.availableMb+' MB free of '+host.memory.totalMb+' MB' : 'memory unread';
+      const disk = host.disk ? host.disk.usedPercent+'% disk used, '+host.disk.freeGb+' GB free' : 'disk unread';
+      const rows = (data.workflows || []).map(item => {
+        const steps = (data.dispatches || []).filter(step => step.workflow_id === item.id);
+        const line = steps.map(step => esc(step.bot_id)+' '+esc(step.task)+' · '+esc(step.status)+(step.depends_json && step.depends_json !== '[]' ? ' after '+esc(step.depends_json) : '')).join('<br>');
+        return '<article><div class="pill plain">'+esc(item.status)+'</div><h2>'+esc(item.name)+'</h2><p class="sub">'+esc(item.event_name)+'</p><p>'+ (line || 'No steps.') +'</p>'+(item.status === 'done' || item.status === 'cancelled' ? '' : '<button type="button" class="ghost" data-cancel="'+item.id+'">Cancel</button>')+'</article>';
+      }).join('') || '<article><h2>No missions yet</h2><p>Events and Commander plans show up here with the real step status. Nothing on this screen is simulated.</p></article>';
+      const logs = (data.audit || []).map(item => '<li>'+esc(item.at)+' · '+esc(item.actor)+' '+esc(item.action)+' '+esc(item.ref)+'</li>').join('');
+      const models = (data.inference || []).map(item => '<li>'+esc(item.model)+' · '+item.duration_ms+' ms · '+(item.ok ? 'ok' : 'failed')+'</li>').join('');
+      shell('Missions', '<div class="bar"><span class="stat">'+(data.emergency ? 'Emergency stop is on.' : 'Emergency stop is off.')+'</span><span class="stat">'+esc(host.cpuCount || '?')+' CPUs · '+esc(mem)+' · '+esc(disk)+'</span><button type="button" id="pause" class="ghost">Pause</button><button type="button" id="resume" class="ghost">Resume</button><button type="button" id="stop" class="ghost">Emergency stop</button><button type="button" id="clear" class="ghost">Clear stop</button></div><section class="grid">'+rows+'</section><article><h2>Audit</h2><ul>'+(logs || '<li>No audit rows yet.</li>')+'</ul><h2>Model calls</h2><ul>'+(models || '<li>No model calls recorded yet.</li>')+'</ul></article>', 'missions');
+      async function control(action){ await api('/api/control', { method:'POST', body: JSON.stringify({ action }) }); missions(); }
+      document.getElementById('pause').onclick = () => control('pause');
+      document.getElementById('resume').onclick = () => control('resume');
+      document.getElementById('stop').onclick = () => control('stop');
+      document.getElementById('clear').onclick = () => control('clear');
+      app.querySelectorAll('[data-cancel]').forEach(btn => btn.onclick = async () => { await api('/api/missions/'+btn.dataset.cancel+'/cancel', { method:'POST', body:'{}' }); missions(); });
     }
     async function instruct(){
       const data = await api('/api/overview');

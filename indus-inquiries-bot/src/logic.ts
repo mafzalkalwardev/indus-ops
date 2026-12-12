@@ -32,7 +32,9 @@ export async function run(ctx: TaskContext): Promise<TaskResult> {
   }
   const rows = ctx.db.prepare(`SELECT * FROM inbox WHERE draft_status = 'new' LIMIT 5`).all() as { id: number; from_email: string; subject: string; body: string }[];
   for (const row of rows) {
-    const reply = await ctx.llm('Classify this inquiry as JSON with classification, summary, replySubject, reply. This is an inquiry.', `${row.subject}\n${row.body}`);
+    const memories = ctx.recall ? await ctx.recall(`${row.subject} ${row.body}`) : [];
+    const notes = memories.map((item) => `${item.title}: ${item.body}`).join('\n');
+    const reply = await ctx.llm('Classify this inquiry as JSON with classification, summary, replySubject, reply. This is an inquiry.', `${notes ? `Known notes:\n${notes}\n\n` : ''}${row.subject}\n${row.body}`);
     let draft = { classification: classify(row.subject, row.body), summary: row.subject, replySubject: `Re: ${row.subject}`, reply: 'Thanks for writing to INDUS. A person will follow up.' };
     try { draft = { ...draft, ...(extractJson(reply.text) as typeof draft) }; } catch { /* heuristic stays */ }
     ctx.propose({ type: 'inquiry_reply', title: row.subject || 'Inquiry', summary: draft.summary, body: draft.reply, payload: { to: row.from_email, subject: draft.replySubject } });

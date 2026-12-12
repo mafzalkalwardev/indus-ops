@@ -5,4 +5,6 @@ it('renders the owner board', () => {
   const html = hubPage();
   expect(html).toContain('INDUS Ops');
   expect(html).toContain('Nothing public leaves without an approval');
+  expect(html).toContain('Missions');
+  expect(html).toContain('Emergency stop');
 });
