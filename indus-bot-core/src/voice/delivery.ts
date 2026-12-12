@@ -46,25 +46,28 @@ export function planDelivery(text: string, settings: DeliverySettings, mood: Moo
   const sentences = cleaned.split(/(?<=[.!?۔])\s+/).filter(Boolean);
   const withheld = new Set<SpeechLanguage>();
   let spokenSentences = 0;
-  sentences.forEach((sentence, index) => {
-    if (index > 0 && settings.breathEvery > 0 && spokenSentences > 0 && spokenSentences % settings.breathEvery === 0) {
-      pieces.push({ kind: 'silence', text: '', language: 'none', speakable: false, pauseMs: caps.breathTokens ? 0 : pauseMs, speed });
-    }
+  for (const sentence of sentences) {
     const sentenceLanguage = detectLanguage(sentence);
     const spans = sentenceLanguage === 'ur-roman'
       ? [{ text: sentence, language: 'ur-roman' as const, speakableOnEnglish: false }]
       : speechSpans(sentence);
+    const willSpeak = spans.some((span) => span.speakableOnEnglish && !(forced === 'en' && span.language !== 'en'));
+    if (willSpeak && settings.breathEvery > 0 && spokenSentences > 0 && spokenSentences % settings.breathEvery === 0) {
+      pieces.push({ kind: 'silence', text: '', language: 'none', speakable: false, pauseMs: caps.breathTokens ? 0 : pauseMs, speed });
+    }
+    let spokeThisSentence = false;
     for (const span of spans) {
       if (!span.speakableOnEnglish || (forced === 'en' && span.language !== 'en')) {
         withheld.add(span.language);
         pieces.push({ kind: 'speech', text: span.text.trim(), language: span.language, speakable: false, pauseMs: 0, speed });
         continue;
       }
-      spokenSentences += 1;
+      spokeThisSentence = true;
       pieces.push({ kind: 'speech', text: span.text.trim(), language: 'en', speakable: true, pauseMs: 0, speed });
     }
+    if (spokeThisSentence) spokenSentences += 1;
     pieces.push({ kind: 'silence', text: '', language: 'none', speakable: false, pauseMs, speed });
-  });
+  }
   return { pieces, stripped, withheld: [...withheld] };
 }
 

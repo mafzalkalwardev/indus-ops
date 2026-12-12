@@ -34,7 +34,7 @@ export const OWNER_RULES = [
   'Private owner memory never leaves through a customer agent, a post, an email, or a public API.',
 ];
 
-const SECRET = /(?:password|api[_-]?key|secret|token|BEGIN [A-Z ]*PRIVATE KEY)\s*[:=]\s*\S+|(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,})/i;
+const SECRET = /(?:password|api[_-]?key|secret|token)\s*[:=]\s*\S+|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,})/i;
 
 export type OwnerMemoryInput = {
   workspace: string;
@@ -134,11 +134,35 @@ export function correctOwner(db: Sqlite, key: Buffer, id: number, input: OwnerMe
   return saved;
 }
 
+function memoryHistory(db: Sqlite, id: number, workspace: string): number[] {
+  const seen = new Set<number>();
+  const pending = [id];
+  while (pending.length) {
+    const current = pending.pop();
+    if (current === undefined || seen.has(current)) continue;
+    seen.add(current);
+    const row = db.prepare(`SELECT corrected_from FROM owner_memory WHERE id = ? AND workspace = ?`).get(current, workspace) as { corrected_from: number | null } | undefined;
+    if (!row) continue;
+    if (row.corrected_from) {
+      const prior = db.prepare(`SELECT superseded FROM owner_memory WHERE id = ? AND workspace = ?`).get(row.corrected_from, workspace) as { superseded: number } | undefined;
+      if (prior?.superseded === 1) pending.push(row.corrected_from);
+    }
+    const older = db.prepare(`SELECT id FROM owner_memory WHERE workspace = ? AND corrected_from = ? AND superseded = 1`).all(workspace, current) as { id: number }[];
+    for (const item of older) pending.push(item.id);
+  }
+  return [...seen];
+}
+
 export function deleteOwner(db: Sqlite, id: number, workspace: string, now = new Date()): { ok: boolean } {
   ensureOwner(db);
+  const current = db.prepare(`SELECT id FROM owner_memory WHERE id = ? AND workspace = ? AND deleted_at IS NULL`).get(id, workspace);
+  if (!current) return { ok: false };
   const stamp = now.toISOString();
-  const result = db.prepare(`UPDATE owner_memory SET deleted_at = ?, title_enc = '', body_enc = '', superseded = 1, updated_at = ? WHERE id = ? AND workspace = ? AND deleted_at IS NULL`).run(stamp, stamp, id, workspace);
-  return { ok: result.changes === 1 };
+  const wipe = db.prepare(`UPDATE owner_memory SET deleted_at = COALESCE(deleted_at, ?), title_enc = '', body_enc = '', superseded = 1, updated_at = ? WHERE id = ? AND workspace = ?`);
+  db.transaction((ids: number[]) => {
+    for (const target of ids) wipe.run(stamp, stamp, target, workspace);
+  })(memoryHistory(db, id, workspace));
+  return { ok: true };
 }
 
 export function exportOwner(db: Sqlite, key: Buffer, workspace: string) {

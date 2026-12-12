@@ -136,8 +136,15 @@ export function createVoiceService(options: {
     const plan = planDelivery(text, settings, mood, status.expressiveTokens, settings.language);
     const chunks: VoiceChunk[] = [];
     let spoken = false;
-    let reason = 'No English speech engine is installed on this machine.';
     const englishReady = agent.engine === 'chatterbox-nano' ? status.commanderReferenceReady : (status.kokoroReady || status.piperReady);
+    const missingFiles = agent.engine === 'chatterbox-nano'
+      ? 'The accepted AFZAL V2 reference is not available on this machine.'
+      : 'Kokoro and Piper are not available on this machine.';
+    let reason = !englishReady
+      ? missingFiles
+      : options.synth
+        ? 'No speakable English was in that text.'
+        : 'The speech files are on this machine, but no synthesizer is configured.';
     const engine: SpeakResult['engine'] = agent.engine === 'chatterbox-nano'
       ? 'chatterbox-nano'
       : status.kokoroReady ? 'kokoro' : status.piperReady ? 'piper' : 'none';
@@ -161,9 +168,6 @@ export function createVoiceService(options: {
       }
       if (!englishReady || !synth) {
         chunks.push({ seq: seq++, kind: 'withheld', text: piece.text, wavBase64: '', durationMs: 0 });
-        reason = agent.engine === 'chatterbox-nano'
-          ? 'The accepted AFZAL V2 reference is not available on this machine.'
-          : 'Kokoro and Piper are not available on this machine.';
         continue;
       }
       const spokenText = applyPronunciation(piece.text, dictionary, 'en');
@@ -172,8 +176,9 @@ export function createVoiceService(options: {
       reason = 'Spoke with the configured engine.';
       chunks.push({ seq: seq++, kind: 'speech', text: spokenText, wavBase64: wav.toString('base64'), durationMs: wavDurationMs(wav) });
     }
-    if (plan.withheld.length && spoken) reason = 'English spans were spoken. Urdu or Sindhi spans were not sent to an English voice.';
-    else if (plan.withheld.length) reason = 'Urdu or Sindhi spans were not sent to an English voice.';
+    if (spoken && plan.withheld.length) reason = 'English spans were spoken. Urdu or Sindhi spans were not sent to an English voice.';
+    else if (spoken) reason = 'Spoke with the configured engine.';
+    else if (plan.withheld.length && englishReady && synth) reason = 'Urdu or Sindhi spans were not sent to an English voice.';
     return {
       id: '',
       agent: agent.agent,

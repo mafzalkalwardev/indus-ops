@@ -56,6 +56,9 @@ it('drops breath markup and does not speak Urdu or Sindhi on an English voice', 
   expect(plan.withheld).toEqual(expect.arrayContaining(['ur', 'sd', 'ur-roman']));
   const urduSetting = planDelivery('Check the host.', { speed: 1, pauseMs: 200, breathEvery: 0 }, 'professional', { breathTokens: false, emotionIntensity: false }, 'ur');
   expect(urduSetting.pieces.some((piece) => piece.speakable && piece.text.includes('Check the host'))).toBe(true);
+  const gaps = (text: string, breathEvery: number) => planDelivery(text, { speed: 1, pauseMs: 200, breathEvery }, 'professional', { breathTokens: false, emotionIntensity: false }).pieces.filter((piece) => piece.kind === 'silence').length;
+  expect(gaps('One. Two. یہ اردو ہے۔ ٻ سنڌي. Three.', 2) - gaps('One. Two. یہ اردو ہے۔ ٻ سنڌي. Three.', 0)).toBe(1);
+  expect(gaps('Alpha ہے beta. Gamma.', 2) - gaps('Alpha ہے beta. Gamma.', 0)).toBe(0);
 });
 
 it('uses one Kokoro engine, keeps owner priority, and cancels the active job', async () => {
@@ -122,6 +125,12 @@ it('reports missing engines instead of inventing speech', async () => {
   expect(result.spoken).toBe(false);
   expect(result.chunks.some((chunk) => chunk.kind === 'speech')).toBe(false);
   expect(result.reason).toContain('AFZAL V2');
+  const mixed = await voice.speak({ agent: 'commander', text: 'Good morning. یہ اردو ہے۔' });
+  expect(mixed.reason).toContain('AFZAL V2');
+  const installed = createVoiceService({ paths: readyPaths() });
+  const noSynth = await installed.speak({ agent: 'commander', text: 'Good morning. یہ اردو ہے۔' });
+  expect(noSynth.spoken).toBe(false);
+  expect(noSynth.reason).toContain('no synthesizer is configured');
 });
 
 it('keeps a way back to the hub on a bot page', () => {
