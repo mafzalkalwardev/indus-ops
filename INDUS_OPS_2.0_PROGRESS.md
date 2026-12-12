@@ -50,7 +50,9 @@ These figures are stored in `indus-bot-core/src/reported-runs.ts`. This workspac
 
 ## RC5
 
-RC4 still used unanchored rsync excludes. `--exclude shared` also matches `nodemailer/lib/shared`, so a rollback restored Nodemailer without the directory its mailer requires. RC5 anchors excludes to `/shared/`, `/data/`, `/.env`, and `/indus-*/data/`. Dependency trees, including nested `node_modules` and package-internal `shared` and `data` directories, are copied and restored whole. The release checks that Nodemailer's CJS entry loads after the copy and after rollback. This is not deployed.
+RC4 still used unanchored rsync excludes. `--exclude shared` also matches `nodemailer/lib/shared`, so a rollback restored Nodemailer without the directory its mailer requires. RC5 anchors excludes to `/shared/`, `/data/`, `/.env`, and `/indus-*/data/`. Dependency trees, including nested `node_modules` and package-internal `shared` and `data` directories, are copied and restored whole. The release checks that Nodemailer's CJS entry loads after the copy and after rollback.
+
+The operator then confirmed the same fix on the server. The pre-RC3 backup contained `node_modules/nodemailer/lib/shared/index.js`. Restoring that complete `node_modules` tree, with no `shared` or `data` excludes inside dependencies, let Nodemailer load as the `indus` user. All 20 production health endpoints returned HTTP 200, and the public dashboard returned HTTP 200. Databases, credentials, and shared memory were not replaced. v2.0.0-rc4 is not ready. v2.0.0-rc5 is the script with that behavior, and it was not deployed automatically.
 
 ## RC4
 
