@@ -380,6 +380,7 @@ export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string
     id: number; workflow_id: number; attempts: number; scheduler_job_id: number | null; status: string;
   } | undefined;
   if (!row) return { ok: false, error: 'Unknown dispatch.' };
+  if (!row.scheduler_job_id || input.jobId !== row.scheduler_job_id) return { ok: false, error: 'That job does not belong to this dispatch.' };
   if (row.status === 'cancelled') return { ok: true, workflowId: row.workflow_id, verified: false };
   const now = new Date().toISOString();
   const jobId = input.jobId || row.scheduler_job_id;

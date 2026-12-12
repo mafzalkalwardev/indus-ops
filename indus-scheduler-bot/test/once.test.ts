@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
-import { cancelOnceJob, insertOnceJob, taskPayload } from '../src/once';
+import { boundDispatchKey, cancelOnceJob, insertOnceJob, taskPayload } from '../src/once';
 
 function db() {
   const database = new Database(':memory:');
@@ -36,6 +36,11 @@ it('cancels a scheduled job and leaves a finished one alone', () => {
   expect(cancelOnceJob(database, created.body.id || 0)).toEqual({ ok: true, status: 'cancelled' });
   database.prepare(`UPDATE sched_jobs SET status = 'done' WHERE id = ?`).run(created.body.id);
   expect(cancelOnceJob(database, created.body.id || 0).ok).toBe(false);
+});
+
+it('does not report a dispatch key that was not the job key', () => {
+  expect(boundDispatchKey({ key: 'once-1', payload: { orchestration: { idempotencyKey: 'orch-victim-0' } } })).toBe('');
+  expect(boundDispatchKey({ key: 'orch-abc12345-0', payload: { orchestration: { idempotencyKey: 'orch-abc12345-0' } } })).toBe('orch-abc12345-0');
 });
 
 it('does not queue a job for a bot that has not registered', () => {

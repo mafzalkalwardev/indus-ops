@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express, { type Express, type Request, type Response } from 'express';
 import Database from 'better-sqlite3';
-import { decryptString, encryptString, loadKey, safeEqual, verifySso, type SsoUser } from './crypto';
+import { decryptString, encryptString, ensureRoleToken, loadKey, safeEqual, verifySso, type SsoUser } from './crypto';
 import { llmConfig, loopbackHost, smtpConfig, type LlmConfig, type SmtpConfig } from './env';
 import { bearer } from './http';
 import { completeLlm, llmHealth, tokenBudget, withLlmLock } from './llm';
@@ -159,7 +159,11 @@ export function createBotService(opts: BotOptions) {
   const key = loadKey(env.INDUS_ENCRYPTION_KEY || env.SETTINGS_ENCRYPTION_KEY, sharedDir);
   const secretFields = opts.secretFields || [];
   const fleetToken = env.INDUS_BOT_TOKEN || 'dev-bot-token';
-  const hubToken = ((opts.id === 'commander' || opts.id === 'hub') && env.INDUS_COMMANDER_TOKEN) || fleetToken;
+  const hubToken = opts.id === 'scheduler'
+    ? ensureRoleToken(sharedDir, 'scheduler', env.INDUS_SCHEDULER_TOKEN, fleetToken)
+    : (opts.id === 'commander' || opts.id === 'hub')
+      ? ensureRoleToken(sharedDir, 'commander', env.INDUS_COMMANDER_TOKEN, fleetToken)
+      : fleetToken;
   const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
   const host = loopbackHost(env.HOST);
   const port = Number(env.PORT || opts.defaultPort);

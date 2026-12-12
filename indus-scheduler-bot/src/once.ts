@@ -1,4 +1,6 @@
+import path from 'node:path';
 import Database from 'better-sqlite3';
+import { ensureRoleToken } from '@indus/bot-core';
 
 type Sql = Database.Database;
 
@@ -66,21 +68,26 @@ export function insertOnceJob(db: Sql, input: {
   }
 }
 
+export function boundDispatchKey(job: { key: string; payload: Record<string, unknown> }): string {
+  const orchestration = job.payload.orchestration;
+  if (!orchestration || typeof orchestration !== 'object') return '';
+  const claimed = String((orchestration as { idempotencyKey?: unknown }).idempotencyKey || '');
+  return claimed && claimed === job.key ? claimed : '';
+}
+
 export async function reportJobResult(
   env: NodeJS.ProcessEnv,
-  job: { id: number; payload: Record<string, unknown> },
+  job: { id: number; key: string; payload: Record<string, unknown> },
   status: 'done' | 'error' | 'retry',
   error: string,
   retries: number,
   evidence = '',
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  const orchestration = job.payload.orchestration;
-  if (!orchestration || typeof orchestration !== 'object') return;
-  const idempotencyKey = String((orchestration as { idempotencyKey?: unknown }).idempotencyKey || '');
+  const idempotencyKey = boundDispatchKey(job);
   if (!idempotencyKey) return;
   const hub = env.HUB_URL;
-  const token = env.INDUS_BOT_TOKEN;
+  const token = ensureRoleToken(env.INDUS_SHARED_DIR || path.join(process.cwd(), 'data', 'shared'), 'scheduler', env.INDUS_SCHEDULER_TOKEN, env.INDUS_BOT_TOKEN || '');
   if (!hub || !token) throw new Error('Hub is not configured, so the job result was not recorded.');
   const response = await fetchImpl(new URL('/api/internal/dispatches/result', hub), {
     method: 'POST',

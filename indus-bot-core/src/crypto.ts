@@ -33,6 +33,20 @@ export function loadKey(envValue: string | undefined, dir: string): Buffer {
   return key;
 }
 
+export function ensureRoleToken(dir: string, role: 'commander' | 'scheduler', envValue?: string, fleetToken = ''): string {
+  if (envValue && envValue.length >= 16 && envValue !== fleetToken) return envValue;
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${role}.token`);
+  if (existsSync(file)) {
+    const text = readFileSync(file, 'utf8').trim();
+    if (text.length >= 16 && text !== fleetToken) return text;
+  }
+  const created = randomBytes(24).toString('hex');
+  writeFileSync(file, `${created}\n`, { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* not unix */ }
+  return created;
+}
+
 export function safeEqual(a: string, b: string): boolean {
   const left = createHmac('sha256', 'indus-eq').update(a).digest();
   const right = createHmac('sha256', 'indus-eq').update(b).digest();

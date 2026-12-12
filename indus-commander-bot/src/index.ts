@@ -1,4 +1,5 @@
-import { allowedFromCatalog, catalogMenu, createBotService, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
+import path from 'node:path';
+import { allowedFromCatalog, catalogMenu, createBotService, ensureRoleToken, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
 import { commanderPage } from './page';
 import { preparePlan, queueWithoutMission } from './plan';
 
@@ -74,7 +75,8 @@ async function run(ctx: TaskContext): Promise<TaskResult> {
 }
 
 async function plan(ctx: TaskContext): Promise<TaskResult> {
-  const hubHeaders = { authorization: `Bearer ${process.env.INDUS_COMMANDER_TOKEN || process.env.INDUS_BOT_TOKEN || ''}`, 'x-indus-bot': 'commander' };
+  const hubToken = ensureRoleToken(process.env.INDUS_SHARED_DIR || path.join(process.cwd(), 'data', 'shared'), 'commander', process.env.INDUS_COMMANDER_TOKEN, process.env.INDUS_BOT_TOKEN || '');
+  const hubHeaders = { authorization: `Bearer ${hubToken}`, 'x-indus-bot': 'commander' };
   const botHeaders = { authorization: `Bearer ${process.env.INDUS_BOT_TOKEN || ''}` };
   const hub = process.env.HUB_URL || 'http://127.0.0.1:41731';
   const scheduler = process.env.SCHEDULER_URL || 'http://127.0.0.1:41748';

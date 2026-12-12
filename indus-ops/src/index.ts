@@ -6,6 +6,7 @@ import express from 'express';
 import Database from 'better-sqlite3';
 import {
   bearer,
+  ensureRoleToken,
   hashPassword,
   loopbackHost,
   safeEqual,
@@ -170,12 +171,18 @@ app.use('/bots/:name', (req, res) => {
 
 app.use(express.json({ limit: '256kb' }));
 
+const sharedDir = path.resolve(env.INDUS_SHARED_DIR || path.join(dataDir, 'shared'));
+mkdirSync(sharedDir, { recursive: true });
+const commanderToken = ensureRoleToken(sharedDir, 'commander', env.INDUS_COMMANDER_TOKEN, token);
+const schedulerToken = ensureRoleToken(sharedDir, 'scheduler', env.INDUS_SCHEDULER_TOKEN, token);
+
 function identity(req: express.Request) {
   return fleetIdentity({
     authorization: req.get('authorization') || undefined,
     botHeader: req.get('x-indus-bot') || undefined,
     fleetToken: token,
-    commanderToken: env.INDUS_COMMANDER_TOKEN || '',
+    commanderToken,
+    schedulerToken,
   });
 }
 
@@ -327,7 +334,6 @@ function fleetOrCommander(req: express.Request): boolean {
   const presented = bearer(req.get('authorization'));
   if (!presented) return false;
   if (safeEqual(presented, token)) return true;
-  const commanderToken = env.INDUS_COMMANDER_TOKEN || '';
   return Boolean(commanderToken) && commanderToken !== token && safeEqual(presented, commanderToken);
 }
 

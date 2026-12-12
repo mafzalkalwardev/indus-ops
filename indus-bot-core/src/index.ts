@@ -1,6 +1,6 @@
 export { hashPassword, verifyPassword } from './auth';
 export { parseCron, nextCron, cronMatches, assertCron } from './cron';
-export { encryptString, decryptString, loadKey, signSso, verifySso, safeEqual } from './crypto';
+export { encryptString, decryptString, ensureRoleToken, loadKey, signSso, verifySso, safeEqual } from './crypto';
 export { llmConfig, smtpConfig, loopbackHost } from './env';
 export type { LlmConfig, SmtpConfig } from './env';
 export { completeLlm, withLlmLock, llmHealth } from './llm';
