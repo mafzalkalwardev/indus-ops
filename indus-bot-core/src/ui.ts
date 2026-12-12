@@ -10,6 +10,11 @@ export function renderBotPage(input: {
   secretsSet: Record<string, boolean>;
   extraHtml?: string;
 }): string {
+  const symbols: Record<string, string> = {"commander":"M0 -28L25 -14V14L0 28L-25 14V-14Z M0 -28V28 M-25 -14L25 14 M25 -14L-25 14","monitor":"M-30 0H-18L-9 -22L4 22L14 -10L21 0H30","seo":"M-8 -24A16 16 0 1 0 -8 8A16 16 0 1 0 -8 -24 M4 4L25 25","mailforge":"M-27 -18H27V18H-27Z M-27 -18L0 3L27 -18","inquiries":"M-27 -20H27V15H0L-15 27V15H-27Z M-15 -7H15 M-15 3H8","leads":"M-25 24V10Q0 -8 25 10V24 M0 -27A11 11 0 1 0 0 -5A11 11 0 1 0 0 -27","reports":"M-22 -28H12L24 -16V28H-22Z M12 -28V-16H24 M-12 -5H14 M-12 5H14 M-12 15H6","marketing":"M-26 -8H-10L24 -25V20L-10 5H-26Z M-18 5L-10 26H0L-7 6","scheduler":"M0 -28A28 28 0 1 0 0 28A28 28 0 1 0 0 -28 M0 -18V0L14 10","security":"M0 -28L25 -17V5Q20 22 0 30Q-20 22 -25 5V-17Z M-12 0L-3 10L15 -10","backup":"M-24 -18Q0 -35 24 -18V18Q0 35 -24 18Z M-24 -18Q0 -1 24 -18 M-24 0Q0 17 24 0","devops":"M-12 -16L-28 0L-12 16 M12 -16L28 0L12 16 M7 -24L-7 24","content":"M-23 23L-17 5L15 -27L27 -15L-5 17Z M-17 5L-5 17 M8 -20L20 -8","translator":"M-28 -20H0 M-14 -27V-20 M-24 -15Q-17 8 0 12 M-4 -15Q-12 5 -28 12 M5 26L17 -7L29 26 M10 14H24","crm":"M-26 -23H26V23H-26Z M-12 -12A7 7 0 1 0 -12 2A7 7 0 1 0 -12 -12 M-22 15Q-12 1 -2 15 M5 -10H19 M5 0H19 M5 10H19","invoice":"M-20 -28H20V28L10 22L0 28L-10 22L-20 28Z M-10 -12H10 M-10 0H10 M-10 12H5","support":"M-25 3V-5A25 25 0 0 1 25 -5V15Q25 27 7 27 M-25 0H-15V18H-25Z M15 0H25V18H15Z","competitor":"M0 -28A28 28 0 1 0 0 28A28 28 0 1 0 0 -28 M0 -17A17 17 0 1 0 0 17A17 17 0 1 0 0 -17 M0 0L20 -20","analytics":"M-28 24H28 M-22 24V0H-12V24 M-5 24V-15H5V24 M12 24V-26H22V24"};
+  const identity = input.id.toLowerCase().replace(/^indus-/, '').replace(/-bot$/, '');
+  const palette: Record<string,string> = {"commander":"#F4D58D","monitor":"#39E6B0","seo":"#84CC16","mailforge":"#60A5FA","inquiries":"#22D3EE","leads":"#FB923C","reports":"#C4B5FD","marketing":"#F472B6","scheduler":"#818CF8","security":"#F87171","backup":"#2DD4BF","devops":"#A78BFA","content":"#E879F9","translator":"#38BDF8","crm":"#FB7185","invoice":"#34D399","support":"#93C5FD","competitor":"#FBBF24","analytics":"#67E8F9"};
+  const agentColor = palette[identity] || '#8bd9cc';
+  const glyph = symbols[identity] || symbols.commander;
   const boot = JSON.stringify({
     fields: input.fields,
     settings: input.settings,
@@ -121,12 +126,53 @@ export function renderBotPage(input: {
       *, *::before, *::after { animation:none !important; transition:none !important; }
       #fx { display:none; }
     }
+    /* Unified command-center navigation; no external assets. */
+    :root { --bg:#0b111b; --card:#141e2c; --ink:#edf3fa; --muted:#a4b3c6; --line:#29394d; }
+    body { font-family:"Segoe UI",system-ui,sans-serif; }
+    h1,h2,.metric b,.mark { font-family:inherit; }
+    h1 { font-weight:650; } h2 { font-weight:600; }
+    #fx { opacity:.15; }
+    .wrap { max-width:1600px; margin:auto; }
+    .ops-nav { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 22px; background:#0b111b; border-bottom:1px solid var(--line); }
+    .ops-nav a { color:var(--ink); text-decoration:none; padding:8px 12px; border-radius:8px; font-size:13px; }
+    .ops-nav a:hover,.ops-nav a:focus-visible { background:var(--card); outline:2px solid var(--accent); outline-offset:2px; }
+    .ops-nav .home { color:#a9e8df; font-weight:650; border:1px solid #32665f; margin-right:auto; }
+    article,.metric { background:var(--card); border-radius:12px; }
+    article:hover,.metric:hover { transform:none; }
+    button { border-radius:8px; }
+    textarea,input[type=text],input[type=number],input[type=password] { background:var(--bg); }
+    section[id],article[id] { scroll-margin-top:120px; }
+    @media(max-width:560px){ .ops-nav { padding:8px 14px; } .ops-nav .home { flex-basis:100%; } .ops-nav a { padding:6px 8px; } }
+    :root { --gold:#d4af37; --champagne:#f4d58d; }
+    .ops-nav .home { color:var(--champagne); border-color:#806638; }
+    .mark { color:var(--champagne); }
+    .metric { border-top:1px solid #806638; }
+    header { background:linear-gradient(110deg,#29251e66,transparent 65%); }
+    article h2 { color:var(--champagne); }
+    .agent-core { display:grid; grid-template-columns:minmax(180px,320px) minmax(0,1fr); align-items:center; gap:24px; border:1px solid #665334; border-radius:18px; background:radial-gradient(ellipse at 18% 50%,#302d24,#101925 65%); padding:18px; }
+    .agent-core svg { width:100%; max-height:260px; display:block; }
+    .agent-core .orbit { transform-origin:160px 130px; animation:core-spin 24s linear infinite; }
+    .agent-core .reverse { animation-direction:reverse; animation-duration:16s; }
+    .agent-core .energy-path { stroke-dasharray:4 14; opacity:.18; }
+    body.is-running .agent-core .energy-path { opacity:1; animation:core-flow 1.4s linear infinite; }
+    body.is-running .agent-core .center-light { animation:core-pulse 1.6s ease-in-out infinite; }
+    .agent-core h2 { color:var(--champagne); font-size:24px; }
+    .agent-core p { color:var(--muted); max-width:55ch; }
+    @keyframes core-spin { to { transform:rotate(360deg); } }
+    @keyframes core-flow { to { stroke-dashoffset:-36; } }
+    @keyframes core-pulse { 50% { opacity:.4; } }
+    @media(max-width:650px){ .agent-core { grid-template-columns:1fr; text-align:center; gap:8px; } }
+    @media(prefers-reduced-motion:reduce){ .agent-core * { animation:none!important; } }
+    .agent-core { border-color:var(--agent-color); background:radial-gradient(ellipse at 18% 50%,color-mix(in srgb,var(--agent-color) 16%,#101925),#101925 65%); }
+    .agent-core h2,.agent-core .mark { color:var(--agent-color); }
+    .ops-nav .home, article h2, .mark { color:${agentColor}; }
+    .ops-nav .home,.metric { border-color:${agentColor}; }
   </style>
 </head>
 <body>
   <canvas id="fx" aria-hidden="true"></canvas>
   <div class="wrap">
-  <header>
+  <nav class="ops-nav" aria-label="Agent navigation">\n    <a class="home" href="/">← Back to INDUS Ops</a>\n    <a href="#metrics">Overview</a><a href="#agent-queue">Queue</a><a href="#agent-approvals">Approvals</a><a href="#agent-logs">Logs</a><a href="#agent-settings">Settings</a>\n  </nav>\n  <header>
     <div>
       <div class="mark">INDUS · ${escapeHtml(input.id)}</div>
       <h1>${escapeHtml(input.name)}</h1>
@@ -136,9 +182,16 @@ export function renderBotPage(input: {
     <div class="sweep"></div>
   </header>
   <main>
+    <section class="agent-core" style="--agent-color:${agentColor}" aria-label="Agent intelligence core">
+      <svg viewBox="0 0 320 260" aria-hidden="true"><defs><radialGradient id="agent-gold"><stop stop-color="#fff8d9"/><stop offset=".3" stop-color="${agentColor}"/><stop offset=".7" stop-color="${agentColor}"/><stop offset="1" stop-color="#17272c"/></radialGradient></defs>
+      <g fill="none" stroke="${agentColor}"><circle cx="160" cy="130" r="112" opacity=".15"/><circle class="orbit" cx="160" cy="130" r="98" stroke-dasharray="45 12 3 15"/><circle class="orbit reverse" cx="160" cy="130" r="82" stroke="${agentColor}" stroke-width="2" stroke-dasharray="65 20 2 12"/><circle cx="160" cy="130" r="68" stroke-dasharray="2 5" opacity=".7"/></g>
+      <g fill="none" stroke="#64e7df"><path d="M0 50H40L95 100 M320 50H280L225 100 M0 210H40L95 160 M320 210H280L225 160" opacity=".2"/><path class="energy-path" d="M0 50H40L95 100 M320 50H280L225 100 M0 210H40L95 160 M320 210H280L225 160"/></g>
+      <circle cx="160" cy="130" r="55" fill="url(#agent-gold)"/><circle class="center-light" cx="160" cy="130" r="43" fill="#101925" opacity=".85"/><g transform="translate(160 130)" fill="none" stroke="${agentColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${glyph}"/></g></svg>
+      <div><div class="mark">NEURAL INTELLIGENCE / SPECIALIST</div><h2>${escapeHtml(input.name)}</h2><p>${escapeHtml(input.description)}</p><p class="sub">Energy pathways illuminate while this agent is running. Use the queue, approvals, logs and settings below to manage its operations.</p></div>
+    </section>
     <section class="metrics" id="metrics"></section>
     <section class="grid">
-      <article data-reveal style="--i:4">
+      <article id="agent-queue" data-reveal style="--i:4">
         <h2>Queue</h2>
         <div class="row">
           <button id="run" type="button">Run now</button>
@@ -146,17 +199,17 @@ export function renderBotPage(input: {
         </div>
         <div id="jobs"></div>
       </article>
-      <article data-reveal style="--i:5">
+      <article id="agent-approvals" data-reveal style="--i:5">
         <h2>Approvals <span class="count" id="acount"></span></h2>
         <p class="sub">Nothing here is sent, posted, or deployed until you approve it on this screen or in the hub.</p>
         <div id="approvals"></div>
       </article>
     </section>
-    <article data-reveal style="--i:6">
+    <article id="agent-logs" data-reveal style="--i:6">
       <h2>Logs</h2>
       <div class="logs" id="logs" aria-live="off"><p class="empty">Waiting for the first line.</p></div>
     </article>
-    <article data-reveal style="--i:7">
+    <article id="agent-settings" data-reveal style="--i:7">
       <h2>Settings</h2>
       <form id="settings"></form>
     </article>

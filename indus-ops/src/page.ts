@@ -62,6 +62,104 @@ export function hubPage(): string {
     .bad { color: var(--bad); }
     @media (max-width: 900px) { h1 { font-size: 32px; } }
     @media (max-width: 560px) { header, main, nav { padding-left:14px; padding-right:14px; } .grid { grid-template-columns:1fr; } article.bot { min-height:0; } }
+    :root { --bg:#0b111b; --card:#141e2c; --ink:#edf3fa; --muted:#a4b3c6; --line:#29394d; --brass:#8bd9cc; --ok:#8bd9cc; }
+    body { font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); }
+    h1,h2 { font-family:inherit; font-weight:650; letter-spacing:-.025em; }
+    h1 { font-size:32px; }
+    article,.auth { background:var(--card); border-radius:12px; min-width:0; overflow-wrap:anywhere; }
+    button,.btn { border-radius:8px; }
+    input,textarea,select { background:var(--bg); }
+    #app:has(>nav) { display:grid; grid-template-columns:220px minmax(0,1fr); grid-template-rows:auto 1fr; min-height:100vh; }
+    #app>header { grid-column:2; padding:28px; }
+    #app>nav { grid-column:1; grid-row:1 / 3; position:sticky; top:0; height:100vh; align-content:start; flex-direction:column; flex-wrap:nowrap; padding:24px 14px; border-right:1px solid var(--line); background:#101925; }
+    #app>nav::before { content:"INDUS / OPS"; color:var(--brass); font-weight:700; letter-spacing:.12em; padding:8px 12px 24px; }
+    #app>nav button { width:100%; text-align:left; }
+    #app>nav button[aria-current="page"] { background:#203b40; }
+    #app>main { grid-column:2; padding:24px 28px 48px; min-width:0; align-content:start; }
+    .grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); }
+    .auth { width:calc(100% - 28px); }
+    @media(max-width:760px) {
+      #app:has(>nav) { display:block; }
+      #app>header { padding:20px 14px; }
+      #app>nav { height:auto; flex-direction:row; flex-wrap:wrap; padding:10px 14px; z-index:5; border-right:0; border-bottom:1px solid var(--line); }
+      #app>nav::before { display:none; }
+      #app>nav button { width:auto; padding:7px 10px; }
+      #app>main { padding:16px 14px 40px; }
+    }
+    /* Command center hierarchy and live fleet summary. */
+    #app>header { background:linear-gradient(110deg,#152936,#101925 70%); }
+    .fleet-intro { display:flex; align-items:end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-top:8px; }
+    .fleet-intro h2 { font-size:23px; }
+    .fleet-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+    .fleet-kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+    .fleet-kpi strong { display:block; font-size:30px; line-height:1.3; font-weight:650; font-variant-numeric:tabular-nums; }
+    .fleet-kpi span { color:var(--muted); font-size:12px; }
+    .fleet-kpi .positive { color:var(--ok); }
+    article.bot { min-height:245px; position:relative; border-top:2px solid #385164; }
+    article.bot:hover { border-color:#6aaea8; }
+    article.bot .result { border-left:2px solid var(--line); padding-left:12px; overflow-wrap:anywhere; }
+    .bot-head { justify-content:space-between; }
+    .agent-monogram { display:grid; place-items:center; width:36px; height:36px; border-radius:10px; background:#203b40; color:var(--brass); font-weight:700; font-size:14px; }
+    .fleet-search { width:min(100%,260px); }
+    .fleet-empty { grid-column:1/-1; color:var(--muted); }
+    @media(max-width:1050px){ .fleet-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:400px){ .fleet-kpi { padding:12px; } .fleet-kpi strong { font-size:24px; } }
+    .agent-stage { position:relative; display:grid; place-items:center; height:150px; overflow:hidden; border-radius:10px; background:radial-gradient(ellipse at 50% 55%,#244252 0%,#101925 65%); }
+    .agent-stage::before { content:""; position:absolute; inset:0; background:linear-gradient(#8bd9cc0b 1px,transparent 1px),linear-gradient(90deg,#8bd9cc0b 1px,transparent 1px); background-size:24px 24px; }
+    .agent-avatar { width:108px; height:108px; position:relative; color:#8bd9cc; }
+    .agent-avatar svg { width:100%; height:100%; overflow:visible; }
+    .agent-stage.offline .agent-avatar,.agent-stage.quiet .agent-avatar { color:#687789; opacity:.65; }
+    .agent-stage.running .agent-avatar { animation:agent-float 2s ease-in-out infinite; color:#7ee0ff; }
+    .agent-stage.running .orbit-ring { transform-origin:60px 60px; animation:agent-orbit 3s linear infinite; }
+    .agent-stage.running .agent-eye { animation:agent-eye 1.4s ease-in-out infinite alternate; }
+    .agent-stage.online .agent-eye { animation:agent-blink 6s infinite; }
+    .agent-stage.running::after { content:""; position:absolute; left:0; right:0; height:1px; background:#7ee0ff80; animation:agent-scan 2.4s linear infinite; }
+    .agent-stage-label { position:absolute; bottom:8px; left:10px; font:10px/1.4 ui-monospace,monospace; letter-spacing:.1em; color:var(--muted); }
+    .agent-stage.running .agent-stage-label { color:#7ee0ff; }
+    .agent-stage.offline { background:#101925; }
+    @keyframes agent-float { 50% { transform:translateY(-5px); } }
+    @keyframes agent-orbit { to { transform:rotate(360deg); } }
+    @keyframes agent-eye { to { opacity:.35; } }
+    @keyframes agent-blink { 0%,46%,50%,100% { opacity:1; } 48% { opacity:.15; } }
+    @keyframes agent-scan { from { top:0; } to { top:100%; } }
+    @media(prefers-reduced-motion:reduce){ .agent-stage *, .agent-stage::after { animation:none!important; } }
+    .neural-room { position:relative; border:1px solid var(--line); border-radius:18px; overflow:hidden; background:radial-gradient(ellipse at center,#163743,#0b111b 70%); }
+    .neural-room svg { display:block; width:100%; height:auto; max-height:620px; }
+    .neural-room .wire { stroke:#385b6b; stroke-width:1; fill:none; opacity:.6; }
+    .neural-room .wire.running { stroke:#7ee0ff; stroke-dasharray:5 12; animation:neural-flow 1.4s linear infinite; opacity:1; }
+    .neural-room .node { color:#8bd9cc; cursor:pointer; }
+    .neural-room .node.offline,.neural-room .node.quiet { color:#657486; }
+    .neural-room .node.running { color:#7ee0ff; }
+    .neural-room .node .halo { transform-box:fill-box; transform-origin:center; }
+    .neural-room .node.running .halo { animation:neural-spin 5s linear infinite; }
+    .neural-room .node:hover .core,.neural-room a:focus-visible .core { stroke-width:4; }
+    .neural-room text { fill:var(--ink); font:11px system-ui,sans-serif; text-anchor:middle; }
+    .neural-room .core-label { font-weight:700; font-size:13px; }
+    .neural-caption { padding:10px 16px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); }
+    @keyframes neural-flow { to { stroke-dashoffset:-34; } }
+    @keyframes neural-spin { to { transform:rotate(360deg); } }
+    @media(prefers-reduced-motion:reduce){ .neural-room * { animation:none!important; } }
+    @media(max-width:600px){ .neural-room { overflow-x:auto; } .neural-room svg { min-width:640px; } }
+    .neural-room { background:radial-gradient(ellipse at center,#153e50,#060e19 75%); }
+    .neural-room .core-orbit { transform-origin:450px 300px; animation:neural-spin 24s linear infinite; }
+    .neural-room .core-orbit.reverse { animation-direction:reverse; animation-duration:16s; }
+    .neural-room .core-pulse { animation:core-pulse 2.5s ease-in-out infinite; }
+    .neural-room .node .halo { opacity:.75; }
+    .neural-room .node.running .core { filter:url(#neural-glow); }
+    @keyframes core-pulse { 50% { opacity:.4; } }
+    @media(prefers-reduced-motion:reduce){ .neural-room * { animation:none!important; } }
+    :root { --gold:#d4af37; --champagne:#f4d58d; }
+    #app>nav::before,.mark { color:var(--champagne); }
+    .neural-room { border-color:#665334; }
+    .neural-room .core-orbit { stroke:var(--gold); }
+    .neural-room .core-orbit.reverse { stroke:var(--champagne); }
+    .neural-room .core-label { fill:var(--champagne); }
+    .fleet-kpi { border-top:1px solid #806638; }
+    .agent-monogram { color:var(--champagne); background:#302b23; }
+    #app>nav button[aria-current="page"] { border-color:var(--gold); color:var(--champagne); background:#302b23; }
+    .agent-stage .agent-avatar,.agent-stage.running .agent-avatar { color:var(--agent-color,#8bd9cc); }
+    .neural-room .node,.neural-room .node.running { color:var(--agent-color,#8bd9cc); }
+    .neural-room .node.offline,.neural-room .node.quiet { color:#657486; }
   </style>
 </head>
 <body>
@@ -84,7 +182,7 @@ export function hubPage(): string {
     function shell(title, body, active){
       clearInterval(timer);
       const tab = (id, label, extra) => '<button type="button" data-go="'+id+'"'+(active===id?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';
-      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Overview')+tab('missions','Missions')+tab('inbox','Inbox',badge())+tab('instruct','Instruct')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
+      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Agent fleet')+tab('missions','Missions')+tab('inbox','Approvals',badge())+tab('instruct','Instructions')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => show(btn.dataset.go));
       const out = document.getElementById('out');
       if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
@@ -99,13 +197,37 @@ export function hubPage(): string {
       if (bot.status === 'running') return { text:'Running now…', idle:false };
       return { text:'No run yet.', idle:true };
     }
+    const agentPalette = {"commander":"#F4D58D","monitor":"#39E6B0","seo":"#84CC16","mailforge":"#60A5FA","inquiries":"#22D3EE","leads":"#FB923C","reports":"#C4B5FD","marketing":"#F472B6","scheduler":"#818CF8","security":"#F87171","backup":"#2DD4BF","devops":"#A78BFA","content":"#E879F9","translator":"#38BDF8","crm":"#FB7185","invoice":"#34D399","support":"#93C5FD","competitor":"#FBBF24","analytics":"#67E8F9"};
+    function agentColor(bot){ return agentPalette[String(bot.id).toLowerCase().replace(/^indus-/, '').replace(/-bot$/, '')] || '#8bd9cc'; }
+    function avatar(bot,s){
+      const mode = s.cls || 'online';
+      const commander = String(bot.id).toLowerCase().includes('commander');
+      return '<div class="agent-stage '+mode+'" style="--agent-color:'+agentColor(bot)+'" aria-hidden="true"><div class="agent-avatar"><svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="60" cy="60" r="52" stroke="currentColor" opacity=".16"/><circle class="orbit-ring" cx="60" cy="60" r="48" stroke="currentColor" stroke-dasharray="22 12 4 12" opacity=".55"/><path d="M60 20V31 M53 20H67" stroke="currentColor" stroke-width="2"/><rect x="28" y="34" width="64" height="48" rx="15" fill="#101925" stroke="currentColor" stroke-width="2"/><rect x="36" y="43" width="48" height="25" rx="8" fill="currentColor" opacity=".12"/><rect class="agent-eye" x="43" y="49" width="11" height="8" rx="3" fill="currentColor"/><rect class="agent-eye" x="66" y="49" width="11" height="8" rx="3" fill="currentColor"/><path d="M52 72H68 M45 83L38 94H82L75 83 M20 48V67 M100 48V67" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'+(commander?'<path d="M60 8L64 14L60 20L56 14Z" fill="currentColor"/>':'')+'</svg></div><span class="agent-stage-label">'+esc(s.label.toUpperCase())+'</span></div>';
+    }
     function card(bot){
       const s = stateOf(bot), r = resultOf(bot), pend = Number(bot.pendingApprovals || 0);
-      return '<article class="bot'+(pend?' attn':'')+'"><div class="bot-head"><span class="pill '+s.cls+'">'+s.label+'</span></div>'
-        + '<h2>'+esc(bot.name)+'</h2><p class="desc">'+esc(bot.description)+'</p>'
+      return '<article class="bot'+(pend?' attn':'')+'"><div class="bot-head"><span class="agent-monogram" aria-hidden="true">'+esc(String(bot.name||bot.id).slice(0,2).toUpperCase())+'</span><span class="pill '+s.cls+'">'+s.label+'</span></div>'
+        + avatar(bot,s) + '<h2>'+esc(bot.name)+'</h2><p class="desc">'+esc(bot.description)+'</p>'
         + '<p class="result'+(r.idle?' idle':'')+'">'+esc(r.text)+'</p>'
         + '<div class="bot-foot">'+(pend ? '<a class="pend" href="#inbox" data-go="inbox">'+pend+' pending · review</a>' : '<span class="sub">Pending 0</span>')
         + '<a class="btn ghost" href="/bots/'+esc(bot.id)+'/">Open '+esc(bot.name)+' →</a></div></article>';
+    }
+    function neuralMap(bots){
+      const commander = bots.find(b=>String(b.id).toLowerCase().includes('commander'));
+      const peers = bots.filter(b=>b!==commander);
+      const nodes = peers.map((b,i)=>{
+        const angle = -Math.PI/2 + i*2*Math.PI/Math.max(1,peers.length);
+        return {b,x:450+350*Math.cos(angle),y:300+225*Math.sin(angle)};
+      });
+      const wires = nodes.map(({b,x,y})=>{
+        const d='M450 300 Q'+((450+x)/2)+' '+((300+y)/2-25)+' '+x+' '+y;
+        return '<path class="wire" d="'+d+'"/>'+(stateOf(b).cls==='running'?'<path class="wire running" d="'+d+'"/>':'');
+      }).join('');
+      function node(b,x,y,central){
+        const s=stateOf(b), radius=central?46:21;
+        return '<a href="/bots/'+encodeURIComponent(b.id)+'/" aria-label="'+esc(b.name)+' — '+s.label+'"><g class="node '+s.cls+'" style="--agent-color:'+agentColor(b)+'" transform="translate('+x+' '+y+')"><circle r="'+(radius+8)+'" fill="none" stroke="currentColor" opacity=".18"/><circle class="halo" r="'+(radius+4)+'" stroke="currentColor" stroke-dasharray="9 6 2 6" fill="none"/><circle class="core" r="'+radius+'" fill="#102330" stroke="currentColor" stroke-width="1.5"/><circle r="'+(radius*.48)+'" fill="currentColor" opacity=".17"/><circle r="'+(radius*.16)+'" fill="currentColor"/><text class="'+(central?'core-label':'')+'" y="'+(radius+20)+'">'+esc(b.name)+'</text></g></a>';
+      }
+      return '<svg viewBox="0 0 900 600" role="group" aria-label="Agent status network"><defs><radialGradient id="neural-core"><stop stop-color="#dcffff"/><stop offset=".25" stop-color="#62e6ec"/><stop offset=".6" stop-color="#17677f"/><stop offset="1" stop-color="#0a2038"/></radialGradient><filter id="neural-glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><pattern id="neural-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#8bd9cc" stroke-opacity=".07"/></pattern></defs><rect width="900" height="600" fill="url(#neural-grid)"/><ellipse cx="450" cy="300" rx="350" ry="225" fill="none" stroke="#385b6b" stroke-dasharray="3 8"/>'+wires+nodes.map(({b,x,y})=>node(b,x,y,false)).join('')+(commander?'<a href="/bots/'+encodeURIComponent(commander.id)+'/" aria-label="'+esc(commander.name)+' — '+stateOf(commander).label+'"><g class="node '+stateOf(commander).cls+'"><circle cx="450" cy="300" r="132" fill="none" stroke="currentColor" opacity=".12"/><circle class="core-orbit" cx="450" cy="300" r="116" fill="none" stroke="currentColor" stroke-dasharray="40 20 3 30" opacity=".5"/><circle class="core-orbit reverse" cx="450" cy="300" r="94" fill="none" stroke="currentColor" stroke-dasharray="85 35 2 10" opacity=".7"/><circle class="core" cx="450" cy="300" r="73" fill="#0b2437" stroke="currentColor"/><circle cx="450" cy="300" r="54" fill="url(#neural-core)" opacity=".8"/><path d="M450 253L491 277V323L450 347L409 323V277Z M450 253V347 M409 277L491 323 M491 277L409 323" fill="none" stroke="currentColor"/><circle class="'+(stateOf(commander).cls==='running'?'core-pulse':'')+'" cx="450" cy="300" r="14" fill="currentColor"/><rect x="378" y="379" width="144" height="35" rx="6" fill="#07121f" stroke="#32788b"/><text x="450" y="393" class="core-label">INDUS COMMANDER</text><text x="450" y="406">'+stateOf(commander).label.toUpperCase()+'</text></g></a>':'<text x="450" y="300">Commander not registered</text>')+'</svg><div class="neural-caption">Agent topology · animated links indicate running agents, not verified message transfers. Select a node to open its dashboard.</div>';
     }
     function paintOverview(data){
       pendingCount = Number(data.pending || 0);
@@ -117,10 +239,22 @@ export function hubPage(): string {
       summary.innerHTML = (data.paused ? '<span class="banner">Scheduler is paused.</span>' : '')
         + (pendingCount ? '<a class="btn primary" href="#inbox" data-go="inbox">'+pendingCount+' approval'+(pendingCount===1?'':'s')+' waiting · Open inbox</a>' : '<span class="stat">No approvals waiting.</span>')
         + '<span class="stat">'+online+' of '+bots.length+' bots online</span>';
-      const html = bots.map(card).join('') || '<article><h2>Waiting for bots</h2><p>Start the bot processes. They register themselves within a few seconds.</p></article>';
+      const room = document.getElementById('neural-room');
+      if(room){
+        const map = neuralMap(bots);
+        if(room.dataset.html!==map){room.innerHTML=map;room.dataset.html=map;}
+      }
+      const kpis = document.getElementById('fleet-kpis');
+      if (kpis) {
+        const running = bots.filter(b => stateOf(b).cls === 'running').length;
+        kpis.innerHTML = [['Registered agents',bots.length],['Online agents',online],['Running now',running],['Pending approvals',pendingCount]].map(([label,value])=>'<div class="fleet-kpi"><span>'+label+'</span><strong>'+value+'</strong></div>').join('');
+      }
+      const query = (document.getElementById('fleet-search')?.value || '').trim().toLowerCase();
+      const visible = bots.filter(b=>[b.name,b.id,b.description].some(v=>String(v||'').toLowerCase().includes(query)));
+      const html = visible.map(card).join('') || (bots.length ? '<p class="fleet-empty">No agents match your search.</p>' : '') || '<article><h2>Waiting for bots</h2><p>Start the bot processes. They register themselves within a few seconds.</p></article>';
       if (grid.dataset.html !== html) { grid.innerHTML = html; grid.dataset.html = html; }
       const nav = app.querySelector('[data-go="inbox"]');
-      if (nav) nav.innerHTML = 'Inbox'+badge();
+      if (nav) nav.innerHTML = 'Approvals'+badge();
       app.querySelectorAll('#app a[data-go]').forEach(a => a.onclick = (e) => { e.preventDefault(); show(a.dataset.go); });
     }
     async function show(name){
@@ -130,9 +264,11 @@ export function hubPage(): string {
         if (name === 'instruct') return await instruct();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
-        shell('Ops', '<div class="bar" id="summary"></div><section class="grid" id="fleet"></section>', 'overview');
+        shell('Command center', '<section class="fleet-kpis" id="fleet-kpis" aria-label="Fleet metrics"></section><div class="bar" id="summary"></div><section class="neural-room" id="neural-room" aria-label="Intelligence network"></section><div class="fleet-intro"><div><h2>Agent workforce</h2><p class="sub">Monitor specialists and open their workspaces.</p></div><input class="fleet-search" id="fleet-search" type="search" aria-label="Search agents" placeholder="Search agents…"></div><section class="grid" id="fleet"></section>', 'overview');
+        let latestOverview = data;
+        document.getElementById('fleet-search').oninput = () => paintOverview(latestOverview);
         paintOverview(data);
-        timer = setInterval(async () => { if (document.hidden) return; try { paintOverview(await api('/api/overview')); } catch (e) { if (e.status === 401) boot(); } }, 5000);
+        timer = setInterval(async () => { if (document.hidden) return; try { latestOverview = await api('/api/overview'); paintOverview(latestOverview); } catch (e) { if (e.status === 401) boot(); } }, 5000);
       } catch (error) { if (error.status === 401) return boot(); app.innerHTML = '<main><article><h2>Could not load</h2><p class="bad">'+esc(error.message)+'</p><p><button type="button" class="ghost" onclick="boot()">Try again</button></p></article></main>'; }
     }
     async function inbox(){
