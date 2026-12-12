@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createBotService, type BotDeps } from '@indus/bot-core';
 import { backoffMs, canStart, dueJobs, followingRun, reconcile, type SchedJob } from './engine';
-import { insertOnceJob, reportJobResult, taskPayload } from './once';
+import { cancelOnceJob, insertOnceJob, reportJobResult, taskPayload } from './once';
 
 type BotTarget = { botId: string; baseUrl: string };
 
@@ -208,6 +208,10 @@ function installInternal(app: import('express').Express, deps: BotDeps) {
       idempotencyKey: req.body?.idempotencyKey,
     });
     res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/internal/jobs/:id/cancel', (req, res, next) => guard(req, res, token, next), (req, res) => {
+    res.json(cancelOnceJob(db, Number(req.params.id)));
   });
 
   app.get('/api/internal/state', (req, res, next) => guard(req, res, token, next), (_req, res) => {

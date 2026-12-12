@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
-import { insertOnceJob, taskPayload } from '../src/once';
+import { cancelOnceJob, insertOnceJob, taskPayload } from '../src/once';
 
 function db() {
   const database = new Database(':memory:');
@@ -28,6 +28,14 @@ it('returns the same job id for the same idempotency key', () => {
   expect(second.body.duplicate).toBe(true);
   expect((database.prepare(`SELECT COUNT(*) AS n FROM sched_jobs`).get() as { n: number }).n).toBe(1);
   expect(taskPayload({ orchestration: { idempotencyKey: 'orch-abc12345-0' }, note: 'keep' })).toEqual({ note: 'keep' });
+});
+
+it('cancels a scheduled job and leaves a finished one alone', () => {
+  const database = db();
+  const created = insertOnceJob(database, { botId: 'crm', task: 'sync', idempotencyKey: 'orch-abc12345-1' });
+  expect(cancelOnceJob(database, created.body.id || 0)).toEqual({ ok: true, status: 'cancelled' });
+  database.prepare(`UPDATE sched_jobs SET status = 'done' WHERE id = ?`).run(created.body.id);
+  expect(cancelOnceJob(database, created.body.id || 0).ok).toBe(false);
 });
 
 it('does not queue a job for a bot that has not registered', () => {

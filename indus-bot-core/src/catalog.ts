@@ -96,7 +96,7 @@ const REACTIONS: Record<string, { workflow: string; steps: PlanAction[] }> = {
     workflow: 'disk-pressure',
     steps: [
       { botId: 'security', task: 'audit', reason: 'Disk is high. Read the box before anything is changed.' },
-      { botId: 'backup', task: 'drill', reason: 'Confirm a copy can be read before the disk fills.' },
+      { botId: 'backup', task: 'drill', reason: 'Confirm a copy can be read before the disk fills.', dependsOn: [0] },
     ],
   },
   'sites.down': {

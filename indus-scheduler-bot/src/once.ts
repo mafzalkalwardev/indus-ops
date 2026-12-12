@@ -5,6 +5,14 @@ type Sql = Database.Database;
 const KEY = /^[a-zA-Z0-9:_-]{8,120}$/;
 const NAME = /^[a-z0-9-]{1,40}$/;
 
+export function cancelOnceJob(db: Sql, id: number): { ok: boolean; status: string } {
+  const row = db.prepare(`SELECT id, status FROM sched_jobs WHERE id = ?`).get(id) as { id: number; status: string } | undefined;
+  if (!row) return { ok: false, status: 'missing' };
+  if (row.status === 'done' || row.status === 'running' || row.status === 'cancelled') return { ok: false, status: row.status };
+  db.prepare(`UPDATE sched_jobs SET status = 'cancelled' WHERE id = ? AND status NOT IN ('done', 'running')`).run(id);
+  return { ok: true, status: 'cancelled' };
+}
+
 export function taskPayload(payload: Record<string, unknown>): Record<string, unknown> {
   const copy = { ...payload };
   delete copy.orchestration;
