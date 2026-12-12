@@ -93,6 +93,7 @@ export function commanderPage(): string {
     <div><div class="mark">INDUS COMMAND</div><h1 id="title">Morning watch</h1></div>
     <div class="controls">
       <span class="live" id="live"><i></i><span id="pause">Live</span></span>
+      <a href="/">Back to INDUS Ops</a>
       <button id="plan" type="button">Run the day</button>
     </div>
   </header>

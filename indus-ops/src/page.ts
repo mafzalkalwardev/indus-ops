@@ -60,6 +60,8 @@ export function hubPage(): string {
     .pend { color:var(--brass); text-decoration:none; font-size:13px; font-weight:600; }
     .pend:hover { text-decoration:underline; }
     .bad { color: var(--bad); }
+    .speaking { border-color: var(--live); box-shadow: 0 0 0 1px var(--live); }
+    audio { width: 100%; margin-top: 8px; }
     @media (max-width: 900px) { h1 { font-size: 32px; } }
     @media (max-width: 560px) { header, main, nav { padding-left:14px; padding-right:14px; } .grid { grid-template-columns:1fr; } article.bot { min-height:0; } }
   </style>
@@ -84,7 +86,7 @@ export function hubPage(): string {
     function shell(title, body, active){
       clearInterval(timer);
       const tab = (id, label, extra) => '<button type="button" data-go="'+id+'"'+(active===id?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';
-      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Overview')+tab('missions','Missions')+tab('inbox','Inbox',badge())+tab('instruct','Instruct')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
+      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Overview')+tab('missions','Missions')+tab('inbox','Inbox',badge())+tab('instruct','Instruct')+tab('voice','Voice')+'<button type="button" id="out">Sign out</button></nav><main>'+body+'</main>';
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => show(btn.dataset.go));
       const out = document.getElementById('out');
       if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
@@ -128,6 +130,7 @@ export function hubPage(): string {
         if (name === 'inbox') return await inbox();
         if (name === 'missions') return await missions();
         if (name === 'instruct') return await instruct();
+        if (name === 'voice') return await voice();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
         shell('Ops', '<div class="bar" id="summary"></div><section class="grid" id="fleet"></section>', 'overview');
@@ -186,6 +189,54 @@ export function hubPage(): string {
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
         send.disabled = false;
       };
+    }
+    async function voice(){
+      const data = await api('/api/voice');
+      const settings = data.settings || {};
+      const agents = data.agents || [];
+      const health = data.health || {};
+      const speaking = new Set(health.speaking || []);
+      const cards = agents.map(agent => '<article class="'+(speaking.has(agent.agent)?'speaking':'')+'" data-agent="'+esc(agent.agent)+'"><h2>'+esc(agent.name)+'</h2><p class="sub">'+esc(agent.voiceId)+' · '+esc(agent.engine)+'</p><p>'+esc(agent.personality)+'</p><p class="sub">'+esc(agent.duty)+'</p></article>').join('');
+      const assets = (data.assets || []).map(item => '<li>'+esc(item.id)+': '+(item.present ? 'present' : 'not on this machine')+'</li>').join('');
+      const history = (data.history || []).map(item => '<li>'+esc(item.agent)+' · '+(item.spoken ? 'spoke' : 'did not speak')+' · '+esc(item.reason)+'</li>').join('');
+      shell('Voice', '<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Speaking: '+(health.speaking && health.speaking.length ? esc(health.speaking.join(', ')) : 'nobody')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Hands-free preference. This does not open the microphone.</label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" id="talk">Push to talk</button> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Owner memory</h2><p class="sub">Private notes stay in this login. They are not given to customer agents.</p><label>Workspace<select id="ws"><option value="personal">Personal and professional</option><option value="agency">INDUS Web Agency</option><option value="carrier-directory">Carrier Directory</option><option value="transports">INDUS Transports LLC</option></select></label><label>Title<input id="mem-title"></label><label>Note<textarea id="mem-body"></textarea></label><button type="button" class="primary" id="mem-save">Save note</button><div id="memories"></div></article>', 'voice');
+      document.getElementById('lang').value = settings.language || 'auto';
+      let lastId = '';
+      async function loadMemory(){
+        const mem = await api('/api/owner/memory?workspace='+encodeURIComponent(document.getElementById('ws').value));
+        document.getElementById('memories').innerHTML = (mem.records || []).map(row => '<p data-id="'+row.id+'"><b>'+esc(row.title)+'</b> · '+esc(row.kind)+' · '+esc(row.provenance)+'<br>'+esc(row.body)+'<br><button type="button" class="ghost" data-del="'+row.id+'">Delete</button></p>').join('') || '<p class="sub">No notes in this workspace.</p>';
+        document.querySelectorAll('[data-del]').forEach(btn => btn.onclick = async () => { await api('/api/owner/memory/'+btn.dataset.del+'?workspace='+encodeURIComponent(document.getElementById('ws').value), { method:'DELETE' }); loadMemory(); });
+      }
+      document.getElementById('ws').onchange = loadMemory;
+      document.getElementById('save-voice').onclick = async () => {
+        await api('/api/voice/settings', { method:'POST', body: JSON.stringify({ language: document.getElementById('lang').value, speed: Number(document.getElementById('speed').value), pauseMs: Number(document.getElementById('pause').value), breathEvery: Number(document.getElementById('breath').value), handsFree: document.getElementById('hands').checked, commanderVoice: 'afzal-v2' }) });
+        document.getElementById('voice-note').textContent = 'Saved. AFZAL V2 remains the Commander reference.';
+      };
+      document.getElementById('talk').onclick = async () => {
+        const note = document.getElementById('voice-note');
+        try { await api('/api/voice/hear', { method:'POST', body: '{}' }); }
+        catch (error) { note.className = 'bad'; note.textContent = error.message; }
+      };
+      document.getElementById('stop-voice').onclick = async () => { if (lastId) await api('/api/voice/cancel', { method:'POST', body: JSON.stringify({ id: lastId }) }); voice(); };
+      document.getElementById('audition').onclick = async () => {
+        const note = document.getElementById('voice-note');
+        note.className = 'sub'; note.textContent = '';
+        try {
+          const result = await api('/api/voice/speak', { method:'POST', body: JSON.stringify({ agent: document.getElementById('who').value, text: document.getElementById('line').value, mood: document.getElementById('mood').value, priority: 'owner' }) });
+          lastId = result.id || '';
+          const speech = (result.chunks || []).find(chunk => chunk.kind === 'speech' && chunk.wavBase64);
+          if (speech) { const player = document.getElementById('player'); player.src = 'data:audio/wav;base64,'+speech.wavBase64; player.play(); }
+          note.textContent = result.reason || 'Spoken.';
+        } catch (error) { note.className = 'bad'; note.textContent = error.message; }
+      };
+      document.getElementById('mem-save').onclick = async () => {
+        await api('/api/owner/memory', { method:'POST', body: JSON.stringify({ workspace: document.getElementById('ws').value, kind: 'note', title: document.getElementById('mem-title').value, body: document.getElementById('mem-body').value, provenance: 'owner-panel', confidence: 1 }) });
+        document.getElementById('mem-title').value = '';
+        document.getElementById('mem-body').value = '';
+        loadMemory();
+      };
+      loadMemory();
+      timer = setInterval(async () => { if (document.hidden || !document.getElementById('who')) return; try { const live = await api('/api/voice'); const now = new Set((live.health && live.health.speaking) || []); document.querySelectorAll('[data-agent]').forEach(card => card.classList.toggle('speaking', now.has(card.dataset.agent))); } catch (e) { if (e.status === 401) boot(); } }, 2000);
     }
     function auth(setup){
       app.innerHTML = '<form class="auth"><div class="mark">INDUS OPS</div><h1>'+(setup?'Create the owner':'Owner sign in')+'</h1><p class="sub">The first account owns the board. Bots do not get their own passwords.</p>'+(setup?'<label>Setup token<input id="token" type="password" autocomplete="off"></label>':'')+'<label>Username<input id="user" autocomplete="username"></label><label>Password<input id="pass" type="password" autocomplete="'+(setup?'new-password':'current-password')+'"></label><button type="submit">'+(setup?'Create account':'Sign in')+'</button><p id="err" class="bad"></p></form>';

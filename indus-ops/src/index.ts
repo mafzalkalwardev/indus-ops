@@ -1,13 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import Database from 'better-sqlite3';
 import {
   bearer,
+  createVoiceService,
+  defaultVoicePaths,
   ensureRoleToken,
   hashPassword,
+  loadKey,
   loopbackHost,
   safeEqual,
   signSso,
@@ -20,6 +23,7 @@ import { cancelWorkflow, createMission, dispatchReady, requestAssist } from './m
 import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, setOpsFlag, type JobPoster } from './orchestration';
 import { fleetIdentity } from './fleet-auth';
 import { hubPage } from './page';
+import { registerVoiceRoutes } from './voice-routes';
 
 const env = process.env;
 const dataDir = path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -35,6 +39,8 @@ db.exec(`
   );
 `);
 
+const ownerKey = loadKey(env.INDUS_OWNER_KEY, dataDir);
+const voice = createVoiceService({ paths: defaultVoicePaths(env), maxConcurrent: 1, maxQueue: 8 });
 const token = env.INDUS_BOT_TOKEN || 'dev-bot-token';
 const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
 const host = loopbackHost(env.HOST);
@@ -502,6 +508,13 @@ async function cancelSchedulerJobs(baseUrl: string | null, ids: number[]): Promi
     }).catch(() => undefined);
   }
 }
+
+const repoRoot = env.INDUS_ROOT
+  ? path.resolve(env.INDUS_ROOT)
+  : existsSync(path.join(process.cwd(), 'indus-ops', 'package.json'))
+    ? process.cwd()
+    : path.resolve(process.cwd(), '..');
+registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');
