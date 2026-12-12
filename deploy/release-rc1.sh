@@ -6,7 +6,7 @@ set -euo pipefail
 DEST="${INDUS_DEST:-/opt/indus}"
 SRC="${INDUS_SRC:-}"
 BACKUP_ROOT="${INDUS_BACKUP_ROOT:-/var/backups/indus-ops}"
-RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc4}"
+RELEASE_TAG="${INDUS_RELEASE_TAG:-v2.0.0-rc5}"
 APPLY=0
 RESTART=0
 ROLLBACK=""
@@ -49,6 +49,23 @@ fi
 fixture() { [[ "${INDUS_FIXTURE:-}" == "1" ]]; }
 direct() { [[ "${INDUS_DIRECT_START:-}" == "1" ]]; }
 
+# Anchored to the transfer root. An unanchored "shared" or "data" also matches
+# nodemailer/lib/shared and other files inside installed packages.
+PERSIST_EXCLUDES=(
+  --exclude '/shared/'
+  --exclude '/data/'
+  --exclude '/.env'
+  --exclude '/indus-*/data/'
+)
+# Source sync skips dependency trees, then copy_node_modules copies each one
+# with no excludes. Rollback does not use SOURCE_EXCLUDES.
+SOURCE_EXCLUDES=(
+  "${PERSIST_EXCLUDES[@]}"
+  --exclude '/.git/'
+  --exclude '/node_modules/'
+  --exclude '/*/node_modules/'
+)
+
 unit_args() {
   local args=() name
   for name in "${UNITS[@]}"; do args+=("${name}.service"); done
@@ -84,6 +101,7 @@ start_direct() {
     dir="${DEST}/${name}"
     (
       cd "${dir}"
+      exec 9>&-
       set -a
       # shellcheck disable=SC1091
       source "${DEST}/.env"
@@ -119,8 +137,44 @@ copy_node_modules() {
   done < <(cd "${to}" && find . -type d -name node_modules -prune -printf '%P\n')
   while IFS= read -r rel; do
     mkdir -p "${to}/${rel}"
+    # No excludes. A filter for "shared" or "data" would drop files inside the package.
     rsync -a "${from}/${rel}/" "${to}/${rel}/"
   done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
+}
+
+verify_dependencies() {
+  local root="$1" dir found=0 failures=0
+  while IFS= read -r dir; do
+    [[ -n "${dir}" ]] || continue
+    found=1
+    if [[ -f "${dir}/lib/mailer/index.js" ]]; then
+      if [[ ! -d "${dir}/lib/shared" ]]; then
+        echo "Missing ${dir}/lib/shared." >&2
+        failures=1
+      elif ! node -e "require(process.argv[1])" "${dir}/lib/nodemailer.js"; then
+        echo "Could not load ${dir}/lib/nodemailer.js." >&2
+        failures=1
+      fi
+    fi
+    if [[ -f "${dir}/dist/cjs/nodemailer.js" ]]; then
+      if [[ ! -d "${dir}/dist/cjs/shared" || ! -d "${dir}/dist/esm/shared" ]]; then
+        echo "Missing ${dir}/dist/cjs/shared or ${dir}/dist/esm/shared." >&2
+        failures=1
+      elif ! node -e "require(process.argv[1])" "${dir}/dist/cjs/nodemailer.js"; then
+        echo "Could not load ${dir}/dist/cjs/nodemailer.js." >&2
+        failures=1
+      fi
+    fi
+    if [[ ! -f "${dir}/lib/mailer/index.js" && ! -f "${dir}/dist/cjs/nodemailer.js" ]]; then
+      echo "Unrecognized nodemailer layout at ${dir}." >&2
+      failures=1
+    fi
+  done < <(find "${root}" -type d -path '*/node_modules/nodemailer' -prune -print)
+  if [[ "${found}" -eq 0 ]]; then
+    echo "Nodemailer was not in the copied dependency tree." >&2
+    return 1
+  fi
+  [[ "${failures}" -eq 0 ]]
 }
 
 check_runtime() {
@@ -194,7 +248,7 @@ snapshot_install() {
 }
 
 health_one() {
-  local name="$1" port="$2"
+  local name="$1" port="$2" index="$3"
   if fixture; then
     [[ -n "${INDUS_HEALTH_DIR:-}" && -f "${INDUS_HEALTH_DIR}/${name}" ]] || return 1
     return 0
@@ -202,10 +256,16 @@ health_one() {
   if ! direct; then
     systemctl is-active --quiet "${name}.service" || return 1
   fi
-  local attempt
+  local attempt pid
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     if curl --max-time 3 --retry 0 -fsS "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
       return 0
+    fi
+    if direct && [[ -f "${DEST}/.run/pids" ]]; then
+      pid="$(sed -n "$((index + 1))p" "${DEST}/.run/pids")"
+      if [[ -n "${pid}" ]] && ! kill -0 "${pid}" 2>/dev/null && [[ "${attempt}" -ge 2 ]]; then
+        return 1
+      fi
     fi
     sleep 1
   done
@@ -215,7 +275,7 @@ health_one() {
 health_all() {
   local failed=0 i
   for i in "${!UNITS[@]}"; do
-    if ! health_one "${UNITS[$i]}" "${PORTS[$i]}"; then
+    if ! health_one "${UNITS[$i]}" "${PORTS[$i]}" "${i}"; then
       echo "UNHEALTHY: ${UNITS[$i]} on port ${PORTS[$i]}" >&2
       failed=1
     fi
@@ -227,13 +287,19 @@ restore_code() {
   local archive="$1" tmp
   tmp="$(mktemp -d)"
   tar -C "${tmp}" -xzf "${archive}"
-  # Code and the dependency set that was tested with it. Leave data, shared, and .env
-  # unless the operator explicitly asks to restore those too.
-  rsync -a --checksum --delete \
-    --exclude data \
-    --exclude shared \
-    --exclude .env \
-    "${tmp}/" "${DEST}/"
+  # Code and the dependency set that was tested with it. Leave the install's
+  # own data, shared, and .env unless the operator asks to restore those too.
+  # Excludes are anchored so nodemailer/lib/shared and package data directories
+  # are restored with the rest of node_modules.
+  if ! rsync -a --checksum --delete "${PERSIST_EXCLUDES[@]}" "${tmp}/" "${DEST}/"; then
+    rm -rf "${tmp}"
+    return 1
+  fi
+  if ! fixture && ! verify_dependencies "${DEST}"; then
+    rm -rf "${tmp}"
+    echo "Restored dependencies are missing internal files." >&2
+    return 1
+  fi
   if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
     echo "Restoring data, shared, and .env from the snapshot."
     cp -a "${tmp}/.env" "${DEST}/.env"
@@ -264,7 +330,10 @@ if [[ -n "${ROLLBACK}" ]]; then
   [[ -f "${ARCHIVE}" ]] || { echo "Backup not found: ${ARCHIVE}" >&2; exit 1; }
   verify_archive "${BACKUP_ROOT}/${ROLLBACK}"
   stop_units
-  restore_code "${ARCHIVE}"
+  if ! restore_code "${ARCHIVE}"; then
+    echo "Rollback could not restore a complete dependency tree." >&2
+    exit 1
+  fi
   start_units
   if ! health_all; then
     echo "Health failed after rollback. Starting the 20 services once more." >&2
@@ -349,7 +418,7 @@ fi
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "${STAGE}" || true' EXIT
-rsync -a --exclude node_modules --exclude data --exclude shared --exclude .env --exclude .git "${SRC}/" "${STAGE}/"
+rsync -a "${SOURCE_EXCLUDES[@]}" "${SRC}/" "${STAGE}/"
 echo "Installing and testing the release before production is stopped."
 if ! (cd "${STAGE}" && npm ci && npm test); then
   echo "The staged release failed install or tests. Production was not stopped." >&2
@@ -393,7 +462,10 @@ echo "Rollback without replacing newer data: sudo INDUS_SRC=${SRC} bash ${SRC}/d
 
 recover_copy() {
   echo "Copy failed. Restoring the code and dependencies from ${STAMP}, then starting services." >&2
-  restore_code "${BACKUP}/install.tgz" || true
+  if ! restore_code "${BACKUP}/install.tgz"; then
+    echo "Could not restore a complete dependency tree." >&2
+    exit 1
+  fi
   start_units || true
   exit 1
 }
@@ -403,13 +475,7 @@ if [[ "${INDUS_FAIL_AFTER_SNAPSHOT:-}" == "1" ]]; then
   recover_copy
 fi
 
-if ! rsync -a --checksum --delete \
-  --exclude node_modules \
-  --exclude data \
-  --exclude shared \
-  --exclude .env \
-  --exclude .git \
-  "${STAGE}/" "${DEST}/"; then
+if ! rsync -a --checksum --delete "${SOURCE_EXCLUDES[@]}" "${STAGE}/" "${DEST}/"; then
   recover_copy
 fi
 if ! copy_node_modules "${STAGE}" "${DEST}"; then
@@ -419,13 +485,27 @@ if ! fixture && ! check_runtime "${DEST}"; then
   echo "Copied install cannot resolve runtime imports." >&2
   recover_copy
 fi
+if ! fixture && ! verify_dependencies "${DEST}"; then
+  echo "Copied dependencies are missing internal files." >&2
+  recover_copy
+fi
 if [[ "$(id -u)" -eq 0 ]]; then
   owner="$(stat -c '%u:%g' "${DEST}/.env")"
   find "${DEST}" \
-    \( -path "${DEST}/shared" -o -path "${DEST}/shared/*" -o -name data -o -path '*/data/*' -o -name .env \) -prune \
+    \( -path "${DEST}/shared" -o -path "${DEST}/shared/*" \
+       -o -path "${DEST}/data" -o -path "${DEST}/data/*" \
+       -o -path "${DEST}/.env" \
+       -o -path "${DEST}/indus-*/data" -o -path "${DEST}/indus-*/data/*" \) -prune \
     -o -exec chown "${owner}" {} +
 fi
-echo "Code and tested dependencies copied. shared/, data, and .env were not replaced."
+echo "Code and tested dependencies copied. The install's shared/, data, and .env were not replaced."
+
+# Test seam. A command here runs after the copy and before startup so a
+# rehearsal can prove that a failed start restores the previous tree.
+if [[ -n "${INDUS_BREAK_AFTER_COPY:-}" ]]; then
+  echo "Breaking the copied tree before startup." >&2
+  bash -c "${INDUS_BREAK_AFTER_COPY}"
+fi
 
 start_units
 if ! health_all; then
@@ -434,7 +514,10 @@ if ! health_all; then
   fi
   echo "A service failed its health check. Restoring code and dependencies, then starting again." >&2
   stop_units || true
-  restore_code "${BACKUP}/install.tgz" || true
+  if ! restore_code "${BACKUP}/install.tgz"; then
+    echo "Could not restore a complete dependency tree." >&2
+    exit 1
+  fi
   start_units || true
   if ! health_all; then
     echo "Services are still unhealthy after restoring the snapshot." >&2

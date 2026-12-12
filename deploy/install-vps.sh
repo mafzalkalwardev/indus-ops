@@ -39,7 +39,15 @@ fi
 
 id indus >/dev/null 2>&1 || useradd --system --home "${DEST}" --shell /usr/sbin/nologin indus
 mkdir -p "${DEST}"
-rsync -a --delete --exclude node_modules --exclude data --exclude .env --exclude .git "${SRC}/" "${DEST}/"
+rsync -a --delete \
+  --exclude '/node_modules/' \
+  --exclude '/*/node_modules/' \
+  --exclude '/shared/' \
+  --exclude '/data/' \
+  --exclude '/indus-*/data/' \
+  --exclude '/.env' \
+  --exclude '/.git/' \
+  "${SRC}/" "${DEST}/"
 mkdir -p "${DEST}/shared" "${DEST}/data"
 chown -R indus:indus "${DEST}"
 

@@ -48,6 +48,10 @@ These figures are stored in `indus-bot-core/src/reported-runs.ts`. This workspac
 
 `npm test` passed for all 21 workspaces. `tsc --noEmit` is clean on all 21 tsconfigs. No browser run against https://ops.induswebagency.com was done.
 
+## RC5
+
+RC4 still used unanchored rsync excludes. `--exclude shared` also matches `nodemailer/lib/shared`, so a rollback restored Nodemailer without the directory its mailer requires. RC5 anchors excludes to `/shared/`, `/data/`, `/.env`, and `/indus-*/data/`. Dependency trees, including nested `node_modules` and package-internal `shared` and `data` directories, are copied and restored whole. The release checks that Nodemailer's CJS entry loads after the copy and after rollback. This is not deployed.
+
 ## RC4
 
 RC3 copied only the top-level `node_modules`. Nodemailer 10.6.6 is installed in `indus-bot-core/node_modules` because Mailparser keeps its own copy, so every service exited with `ERR_MODULE_NOT_FOUND` and the dashboard returned 502. Prune had not removed it. RC4 copies every `node_modules` tree, requires each runtime import to be declared and resolvable before production is stopped, and restores the snapshot if health checks fail. The scheduler now declares `better-sqlite3`. An isolated pruned copy started all 20 processes with `node --import tsx src/index.ts`. All 20 real `/healthz` endpoints passed, including the hub body `{"ok":true,"service":"indus-ops"}`. Rollback started them again and left the shared lock and approval sentinel in place. `npm audit --omit=dev` is still 0. The procedure is `docs/V2_0_0_RC4.md`. This is not deployed.
