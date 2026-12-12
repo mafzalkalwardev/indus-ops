@@ -295,10 +295,11 @@ export function createBotService(opts: BotOptions) {
         if (backend.backend === 'llama.cpp' && env.LLAMA_CPP_URL) {
           try {
             const started = Date.now();
+            const kv = kvCacheMode('llama.cpp', env);
             const response = await fetchImpl(env.LLAMA_CPP_URL, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(llamaCppBody(fitted.messages, model, kvCacheMode('llama.cpp', env), threads || threadBudget(os.cpus().length, env))),
+              body: JSON.stringify(llamaCppBody(fitted.messages, model, kv === 'unsupported' ? 'q8_0' : kv, threads || threadBudget(os.cpus().length, env))),
               signal: AbortSignal.timeout(config.timeoutMs),
             });
             if (!response.ok) throw new Error(`llama.cpp returned ${response.status}.`);

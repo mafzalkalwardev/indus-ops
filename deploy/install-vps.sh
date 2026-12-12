@@ -85,7 +85,7 @@ for name in indus-ops indus-scheduler-bot indus-commander-bot indus-monitor-bot 
   systemctl enable --now "${name}" || true
 done
 
-if [[ -d /etc/nginx/sites-available ]]; then
+if [[ "${INDUS_INSTALL_NGINX:-}" == "1" && -d /etc/nginx/sites-available ]]; then
   cp "${DEST}/deploy/nginx-ops.conf" /etc/nginx/sites-available/indus-ops.conf
   ln -sfn /etc/nginx/sites-available/indus-ops.conf /etc/nginx/sites-enabled/indus-ops.conf
   echo "Nginx site installed. Obtain the certificate, then reload nginx:"

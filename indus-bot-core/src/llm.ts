@@ -74,7 +74,7 @@ export async function completeLlm(config: LlmConfig, messages: LlmMessage[], opt
   return { text, model: config.provider === 'mock' ? 'mock' : config.model, durationMs: Date.now() - started };
 }
 
-export async function llmHealth(config: LlmConfig): Promise<{ ok: boolean; detail?: string }> {
+export async function llmHealth(config: LlmConfig): Promise<{ ok: boolean; detail: string | null }> {
   if (config.provider === 'mock') return { ok: true, detail: 'Mock model. No tokens, no network.' };
   if (config.provider === 'openai-compatible') return { ok: true, detail: 'Checked on the next completion.' };
   try {
@@ -84,7 +84,7 @@ export async function llmHealth(config: LlmConfig): Promise<{ ok: boolean; detai
     const names = (data.models || []).map((model) => model.name);
     const present = names.some((name) => name === config.model || name.startsWith(`${config.model}:`));
     return present
-      ? { ok: true }
+      ? { ok: true, detail: null }
       : { ok: false, detail: `Pull it with: ollama pull ${config.model}` };
   } catch (error) {
     return { ok: false, detail: error instanceof Error ? error.message : 'Ollama is not reachable.' };
