@@ -7,17 +7,19 @@ function publish(outbox, task) {
   if (outbox && task) writeResult(outbox, task);
 }
 
-export function recoverLeases(queue, now = new Date()) {
+export function recoverLeases(queue, now = new Date(), outbox) {
   const recovered = [];
   for (const task of queue.read().tasks) {
     if (task.status !== 'running') continue;
     if (task.leaseUntil && task.leaseUntil > now.toISOString()) continue;
     const status = task.attempts >= task.maxAttempts ? 'failed' : 'retry';
-    recovered.push(queue.update(task.id, {
+    const updated = queue.update(task.id, {
       status,
       leaseUntil: null,
       result: { summary: 'Lease expired before the adapter finished.' },
-    }));
+    });
+    publish(outbox, updated);
+    recovered.push(updated);
   }
   return recovered;
 }
@@ -37,7 +39,7 @@ export function reconcileOutbox(queue, outbox) {
 }
 
 export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
-  recoverLeases(queue, now);
+  const recovered = recoverLeases(queue, now, outbox);
   reconcileOutbox(queue, outbox);
   const state = queue.read();
   if (state.killed) {
@@ -48,7 +50,7 @@ export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
     audit.append({ type: 'paused', project: queue.project });
     return { ran: [], held: 'paused' };
   }
-  const ran = [];
+  const ran = recovered.filter((task) => task.status === 'failed');
   for (const task of queue.read().tasks) {
     const fresh = queue.read();
     if (fresh.killed || fresh.paused) {
@@ -59,7 +61,7 @@ export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
     const gate = checkActions(task.actions, task.approvals, task.id);
     if (!gate.ok) {
       const updated = queue.update(task.id, {
-        status: 'needs_approval',
+        status: gate.error ? 'failed' : 'needs_approval',
         result: { summary: gate.error || `Blocked until the owner approves: ${gate.blocked.join(', ')}.` },
       });
       audit.append({ type: 'needs_approval', project: queue.project, taskId: task.id, blocked: gate.blocked || [] });
@@ -74,16 +76,18 @@ export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
       ran.push(updated);
       continue;
     }
-    const attempt = task.attempts + 1;
-    queue.update(task.id, { status: 'running', attempts: attempt, leaseUntil: new Date(now.getTime() + LEASE_MS).toISOString() });
+    const claimed = queue.claim(task.id, task.status, task.attempts, new Date(Date.now() + LEASE_MS).toISOString());
+    if (!claimed) continue;
+    const attempt = claimed.attempts;
     let result;
     try {
-      result = adapter.run({ ...task, attempts: attempt });
+      result = adapter.run(claimed);
     } catch (error) {
       result = { ok: false, detail: error instanceof Error ? error.message : 'adapter failed' };
     }
     const status = result.ok ? 'done' : (attempt >= task.maxAttempts ? 'failed' : 'retry');
-    const updated = queue.update(task.id, { status, leaseUntil: null, result });
+    const updated = queue.finish(task.id, attempt, { status, result });
+    if (!updated) continue;
     audit.append({ type: status, project: queue.project, taskId: task.id, attempt, blocked: result.blocked || null });
     publish(outbox, updated);
     ran.push(updated);

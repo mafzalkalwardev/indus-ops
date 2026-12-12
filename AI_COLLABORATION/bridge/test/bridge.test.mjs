@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,7 @@ import { createAudit } from '../src/audit.mjs';
 import { discover } from '../src/discover.mjs';
 import { taskId } from '../src/ids.mjs';
 import { reconcileOutbox, runOnce } from '../src/orchestrator.mjs';
+import { writeResult } from '../src/transport.mjs';
 import { openQueue } from '../src/queue.mjs';
 
 const repo = 'mafzalkalwardev/indus-ops';
@@ -170,6 +171,42 @@ test('a missing outbox file is written again', () => {
   rmSync(file);
   assert.deepEqual(reconcileOutbox(queue, outbox), [task.id]);
   assert.match(readFileSync(file, 'utf8'), /Dry run only/);
+});
+
+test('an unknown action fails and a grant does not queue it again', () => {
+  const { queue, audit } = harness();
+  const { task } = queue.enqueue(job('bad', { actions: ['explode'] }));
+  assert.equal(runOnce({ queue, audit, adapter: createMockAdapter() }).ran[0].status, 'failed');
+  const granted = queue.grant(task.id, 'deploy', 'mafzalkalwardev');
+  assert.equal(granted.ok, false);
+  assert.equal(queue.read().tasks[0].status, 'failed');
+});
+
+test('an expired final attempt rewrites the outbox as failed', () => {
+  const { queue, audit, outbox } = harness();
+  const { task } = queue.enqueue(job('lease'));
+  queue.update(task.id, { status: 'retry', attempts: 2, result: { summary: 'still trying' } });
+  writeResult(outbox, queue.read().tasks[0]);
+  queue.update(task.id, { status: 'running', attempts: 3, leaseUntil: new Date(Date.now() - 1000).toISOString() });
+  const outcome = runOnce({ queue, audit, adapter: createMockAdapter(), outbox });
+  assert.equal(outcome.ran[0].status, 'failed');
+  assert.match(readFileSync(path.join(outbox, 'indus-ops', task.id, 'RESULT.md'), 'utf8'), /Status: failed/);
+});
+
+test('a stale queue lock does not block the next enqueue', () => {
+  const { dir, queue } = harness();
+  const lock = path.join(dir, 'state', 'indus-ops', 'queue.lock');
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, 'owner'), '999999 1\n');
+  const created = queue.enqueue(job('after-lock'));
+  assert.equal(created.created, true);
+});
+
+test('a second claim does not take a running task', () => {
+  const { queue } = harness();
+  const { task } = queue.enqueue(job('once'));
+  assert.ok(queue.claim(task.id, 'queued', 0, new Date(Date.now() + 60_000).toISOString()));
+  assert.equal(queue.claim(task.id, 'queued', 0, new Date(Date.now() + 60_000).toISOString()), null);
 });
 
 test('paid adapters do not send a request', () => {

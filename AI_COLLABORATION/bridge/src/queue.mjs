@@ -1,10 +1,29 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { safeExternalId, safeProject, safeRepo, taskId } from './ids.mjs';
-import { DEFAULT_BUDGET_CENTS, GATED_ACTIONS, MAX_ATTEMPTS, OWNER } from './policy.mjs';
+import { checkActions, DEFAULT_BUDGET_CENTS, GATED_ACTIONS, MAX_ATTEMPTS, OWNER } from './policy.mjs';
 
 function blank(project) {
   return { project, paused: false, killed: false, tasks: [] };
+}
+
+function lockIsStale(lockDir) {
+  try {
+    const [pid, at] = readFileSync(path.join(lockDir, 'owner'), 'utf8').trim().split(' ');
+    if (!Number(pid) || Date.now() - Number(at) > 30_000) return true;
+    try {
+      process.kill(Number(pid), 0);
+      return false;
+    } catch {
+      return true;
+    }
+  } catch {
+    try {
+      return Date.now() - statSync(lockDir).mtimeMs > 2_000;
+    } catch {
+      return true;
+    }
+  }
 }
 
 function withLock(lockDir, fn) {
@@ -12,9 +31,14 @@ function withLock(lockDir, fn) {
   while (true) {
     try {
       mkdirSync(lockDir);
+      writeFileSync(path.join(lockDir, 'owner'), `${process.pid} ${Date.now()}\n`);
       break;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
+      if (lockIsStale(lockDir)) {
+        rmSync(lockDir, { recursive: true, force: true });
+        continue;
+      }
       if (Date.now() - start > 2000) throw new Error('Queue lock timed out.');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
@@ -91,13 +115,34 @@ export function openQueue(dir, project) {
         return task;
       });
     },
+    claim(id, fromStatus, fromAttempts, leaseUntil) {
+      return change((state) => {
+        const task = state.tasks.find((item) => item.id === id);
+        if (!task || task.status !== fromStatus || task.attempts !== fromAttempts) return null;
+        if (fromStatus !== 'queued' && fromStatus !== 'retry') return null;
+        task.status = 'running';
+        task.attempts = fromAttempts + 1;
+        task.leaseUntil = leaseUntil;
+        task.updatedAt = new Date().toISOString();
+        return task;
+      });
+    },
+    finish(id, attempt, patch) {
+      return change((state) => {
+        const task = state.tasks.find((item) => item.id === id);
+        if (!task || task.status !== 'running' || task.attempts !== attempt) return null;
+        Object.assign(task, patch, { leaseUntil: null, updatedAt: new Date().toISOString() });
+        return task;
+      });
+    },
     grant(id, action, owner) {
       if (owner !== OWNER || !GATED_ACTIONS.has(action)) return { ok: false, error: 'Approval must name the owner and a gated action.' };
       return change((state) => {
         const task = state.tasks.find((item) => item.id === id);
-        if (!task) return { ok: false, error: 'Unknown task.' };
+        if (!task || task.status === 'failed') return { ok: false, error: 'That task cannot be approved.' };
         task.approvals.push({ taskId: id, action, owner, at: new Date().toISOString() });
-        if (task.status === 'needs_approval') task.status = 'queued';
+        const gate = checkActions(task.actions, task.approvals, task.id);
+        if (task.status === 'needs_approval' && gate.ok) task.status = 'queued';
         task.updatedAt = new Date().toISOString();
         return { ok: true, task };
       });

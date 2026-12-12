@@ -54,7 +54,7 @@ if (command === 'pause') {
 }
 
 function githubIssues(repository) {
-  const raw = execFileSync('gh', ['issue', 'list', '--repo', repository, '--label', 'ai-bridge-task', '--state', 'open', '--limit', '1000', '--json', 'number,title,body'], { encoding: 'utf8' });
+  const raw = execFileSync('gh', ['issue', 'list', '--repo', repository, '--label', 'ai-bridge-task', '--state', 'open', '--limit', '1000', '--json', 'number,title,body'], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   const issues = JSON.parse(raw).map((issue) => ({ ...issue, repository }));
   if (issues.length === 1000) {
     console.error('Issue list hit 1000. Refusing to drop any past that page.');
