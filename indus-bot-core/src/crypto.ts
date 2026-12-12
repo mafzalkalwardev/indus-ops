@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PREFIX = 'enc:v1:';
@@ -42,24 +42,21 @@ function readRoleToken(file: string, fleetToken: string): string {
 
 const ROLE_LOCK_PY = `
 import fcntl, os, sys
-fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+lock_path, hold_path, ready_path = sys.argv[1], sys.argv[2], sys.argv[3]
+fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
 try:
     fcntl.flock(fd, fcntl.LOCK_EX)
-    sys.stdout.buffer.write(b'.')
-    sys.stdout.buffer.flush()
-    sys.stdin.buffer.read()
+    hold = os.open(hold_path, os.O_RDONLY)
+    ready = os.open(ready_path, os.O_WRONLY)
+    os.write(ready, b'.')
+    os.close(ready)
+    while os.read(hold, 64):
+        pass
+    os.close(hold)
 finally:
     fcntl.flock(fd, fcntl.LOCK_UN)
     os.close(fd)
-sys.stdout.buffer.write(b'!')
-sys.stdout.buffer.flush()
 `;
-
-function pipeFd(stream: unknown, role: string): number {
-  const fd = (stream as { _handle?: { fd?: number } } | null)?._handle?.fd;
-  if (typeof fd !== 'number' || fd < 0) throw new Error(`The ${role} token lock helper did not stay attached.`);
-  return fd;
-}
 
 function readLockMark(fd: number, role: string): string {
   const buf = Buffer.alloc(1);
@@ -68,7 +65,6 @@ function readLockMark(fd: number, role: string): string {
     try {
       const n = readSync(fd, buf, 0, 1, null);
       if (n === 1) return buf.toString();
-      if (n === 0) throw new Error(`The ${role} token lock helper closed its pipe.`);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
     }
@@ -77,26 +73,46 @@ function readLockMark(fd: number, role: string): string {
   }
 }
 
+function makeFifo(file: string, role: string): void {
+  const made = spawnSync('mkfifo', [file]);
+  if (made.status !== 0) throw new Error(`The ${role} token lock could not be created.`);
+}
+
 function withRoleLock<T>(dir: string, role: string, fn: () => T): T {
+  const suffix = `${process.pid}.${randomBytes(4).toString('hex')}`;
   const lock = path.join(dir, `${role}.token.lock`);
-  const child: ChildProcess = spawn('python3', ['-c', ROLE_LOCK_PY, lock], { stdio: ['pipe', 'pipe', 'ignore'] });
-  child.unref();
-  child.on('error', () => undefined);
-  child.stdin?.on('error', () => undefined);
-  child.stdout?.on('error', () => undefined);
-  const outFd = pipeFd(child.stdout, role);
-  const inFd = pipeFd(child.stdin, role);
+  const holdPath = path.join(dir, `${role}.${suffix}.hold`);
+  const readyPath = path.join(dir, `${role}.${suffix}.ready`);
+  makeFifo(holdPath, role);
+  try {
+    makeFifo(readyPath, role);
+  } catch (error) {
+    try { unlinkSync(holdPath); } catch { /* already removed */ }
+    throw error;
+  }
+  let readyFd = -1;
+  let holdFd = -1;
+  let child: ChildProcess | undefined;
   let held = false;
   try {
-    if (readLockMark(outFd, role) !== '.') throw new Error(`The ${role} token lock helper failed.`);
+    readyFd = openSync(readyPath, constants.O_RDONLY | constants.O_NONBLOCK);
+    holdFd = openSync(holdPath, constants.O_RDWR);
+    child = spawn('python3', ['-c', ROLE_LOCK_PY, lock, holdPath, readyPath], { stdio: 'ignore' });
+    child.unref();
+    child.on('error', () => undefined);
+    if (readLockMark(readyFd, role) !== '.') throw new Error(`The ${role} token lock helper failed.`);
     held = true;
     return fn();
   } finally {
-    try { closeSync(inFd); } catch { /* the helper already exited */ }
-    if (held) {
-      try { readLockMark(outFd, role); } catch { child.kill(); }
-    } else {
-      child.kill();
+    if (child && !held) child.kill();
+    if (holdFd >= 0) {
+      try { closeSync(holdFd); } catch { /* already closed */ }
+    }
+    if (readyFd >= 0) {
+      try { closeSync(readyFd); } catch { /* already closed */ }
+    }
+    for (const fifo of [holdPath, readyPath]) {
+      try { unlinkSync(fifo); } catch { /* already removed */ }
     }
   }
 }

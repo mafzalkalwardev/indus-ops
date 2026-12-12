@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
@@ -43,4 +43,19 @@ it('mints one commander token when several processes start together', async () =
   expect(new Set(minted).size).toBe(1);
   expect(minted[0].length).toBeGreaterThanOrEqual(16);
   expect(readFileSync(path.join(dir, 'commander.token'), 'utf8').trim()).toBe(minted[0]);
+});
+
+it('does not close a file opened after the lock helper exits', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'indus-role-'));
+  const first = ensureRoleToken(dir, 'commander', '', 'fleet');
+  for (let i = 0; i < 4; i += 1) expect(ensureRoleToken(dir, 'commander', '', 'fleet')).toBe(first);
+  await new Promise((resolve) => setImmediate(resolve));
+  const probe = path.join(dir, 'probe');
+  const fd = openSync(probe, 'w');
+  writeSync(fd, 'ok');
+  await new Promise((resolve) => setImmediate(resolve));
+  writeSync(fd, '!');
+  closeSync(fd);
+  expect(readFileSync(probe, 'utf8')).toBe('ok!');
+  expect(readFileSync(path.join(dir, 'commander.token'), 'utf8').trim()).toBe(first);
 });
