@@ -148,6 +148,15 @@ export function hubPage(): string {
     .neural-room .node.running .core { filter:url(#neural-glow); }
     @keyframes core-pulse { 50% { opacity:.4; } }
     @media(prefers-reduced-motion:reduce){ .neural-room * { animation:none!important; } }
+    :root { --gold:#d4af37; --champagne:#f4d58d; }
+    #app>nav::before,.mark { color:var(--champagne); }
+    .neural-room { border-color:#665334; }
+    .neural-room .core-orbit { stroke:var(--gold); }
+    .neural-room .core-orbit.reverse { stroke:var(--champagne); }
+    .neural-room .core-label { fill:var(--champagne); }
+    .fleet-kpi { border-top:1px solid #806638; }
+    .agent-monogram { color:var(--champagne); background:#302b23; }
+    #app>nav button[aria-current="page"] { border-color:var(--gold); color:var(--champagne); background:#302b23; }
   </style>
 </head>
 <body>
