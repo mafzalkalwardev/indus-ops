@@ -496,7 +496,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
        -o -path "${DEST}/data" -o -path "${DEST}/data/*" \
        -o -path "${DEST}/.env" \
        -o -path "${DEST}/indus-*/data" -o -path "${DEST}/indus-*/data/*" \) -prune \
-    -o -exec chown "${owner}" {} +
+    -o -exec chown --no-dereference "${owner}" {} +
 fi
 echo "Code and tested dependencies copied. The install's shared/, data, and .env were not replaced."
 
