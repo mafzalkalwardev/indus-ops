@@ -130,28 +130,58 @@ start_units() {
 copy_node_modules() {
   # npm does not hoist every production package. Nodemailer 10.6.6 lives in
   # indus-bot-core/node_modules because Mailparser still has its own copy.
-  # Copy each node_modules tree, and keep workspace symlinks relative.
-  # A symlink named node_modules is removed as a link. rsync must not write
-  # through it, or a service-user link would receive the new tree as root.
-  local from="$1" to="$2" rel
+  # The new trees are built in a root-only directory, then moved into place.
+  # rsync never writes at the destination path, so a service-user symlink
+  # cannot receive the copy. mv -T will not follow that symlink.
+  local from="$1" to="$2" rel scratch parent dest attempt ok part
+  scratch="$(mktemp -d)"
+  chmod 700 "${scratch}"
+  while IFS= read -r rel; do
+    [[ -n "${rel}" ]] || continue
+    mkdir -p "${scratch}/${rel}"
+    rsync -a "${from}/${rel}/" "${scratch}/${rel}/"
+  done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
   while IFS= read -r rel; do
     [[ -n "${rel}" ]] || continue
     rm -rf "${to}/${rel}"
   done < <(cd "${to}" && find . \( -type d -o -type l \) -name node_modules -prune -printf '%P\n')
   while IFS= read -r rel; do
     [[ -n "${rel}" ]] || continue
-    if [[ -L "${to}/${rel}" ]]; then
-      echo "Refusing to copy through a node_modules symlink at ${to}/${rel}." >&2
+    parent="${to}"
+    local IFS=/
+    read -ra parts <<< "${rel}"
+    unset IFS
+    local i
+    for ((i = 0; i < ${#parts[@]} - 1; i++)); do
+      part="${parts[$i]}"
+      parent="${parent}/${part}"
+      if [[ -L "${parent}" ]]; then
+        echo "Refusing to copy through a symlink at ${parent}." >&2
+        rm -rf "${scratch}"
+        return 1
+      fi
+      if [[ ! -d "${parent}" ]]; then
+        mkdir "${parent}" || { rm -rf "${scratch}"; return 1; }
+      fi
+    done
+    dest="${parent}/${parts[-1]}"
+    ok=0
+    for attempt in 1 2 3 4 5 6 7 8; do
+      if [[ -e "${dest}" || -L "${dest}" ]]; then
+        rm -rf "${dest}"
+      fi
+      if mv -T "${scratch}/${rel}" "${dest}"; then
+        ok=1
+        break
+      fi
+    done
+    if [[ "${ok}" -ne 1 || -L "${dest}" || ! -d "${dest}" ]]; then
+      echo "Could not place ${dest} without following a symlink." >&2
+      rm -rf "${scratch}"
       return 1
     fi
-    mkdir -p "${to}/${rel}"
-    if [[ -L "${to}/${rel}" ]]; then
-      echo "Refusing to copy through a node_modules symlink at ${to}/${rel}." >&2
-      return 1
-    fi
-    # No excludes. A filter for "shared" or "data" would drop files inside the package.
-    rsync -a "${from}/${rel}/" "${to}/${rel}/"
-  done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
+  done < <(cd "${scratch}" && find . -type d -name node_modules -prune -printf '%P\n')
+  rm -rf "${scratch}"
 }
 
 verify_dependencies() {

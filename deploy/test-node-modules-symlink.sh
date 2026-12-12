@@ -3,8 +3,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-grep -F -q '\( -type d -o -type l \) -name node_modules' "${ROOT}/deploy/release-rc1.sh"
-grep -F -q 'Refusing to copy through a node_modules symlink' "${ROOT}/deploy/release-rc1.sh"
+grep -F -q 'mv -T' "${ROOT}/deploy/release-rc1.sh"
+# shellcheck disable=SC1091
+source <(sed -n '/^copy_node_modules()/,/^}/p' "${ROOT}/deploy/release-rc1.sh")
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -15,26 +16,21 @@ printf 'nested-pkg\n' > "${work}/stage/indus-bot-core/node_modules/pkg/file"
 ln -s "${work}/outside" "${work}/dest/node_modules"
 ln -s "${work}/outside" "${work}/dest/indus-bot-core/node_modules"
 
-# Same removal the release uses. No trailing slash, so rm drops the link.
-while IFS= read -r rel; do
-  [[ -n "${rel}" ]] || continue
-  rm -rf "${work}/dest/${rel}"
-done < <(cd "${work}/dest" && find . \( -type d -o -type l \) -name node_modules -prune -printf '%P\n')
+# mv -T must fail while the symlink is still there, and must not write through it.
+mkdir -p "${work}/fresh"
+printf 'fresh\n' > "${work}/fresh/marker"
+if mv -T "${work}/fresh" "${work}/dest/node_modules" 2>/dev/null; then
+  echo "mv -T overwrote a symlink unexpectedly." >&2
+  exit 1
+fi
 [[ "$(cat "${work}/outside/keep")" == "keep" ]]
-[[ ! -e "${work}/dest/node_modules" && ! -L "${work}/dest/node_modules" ]]
-[[ ! -e "${work}/dest/indus-bot-core/node_modules" && ! -L "${work}/dest/indus-bot-core/node_modules" ]]
+[[ ! -e "${work}/outside/marker" ]]
 
-while IFS= read -r rel; do
-  [[ -n "${rel}" ]] || continue
-  [[ ! -L "${work}/dest/${rel}" ]]
-  mkdir -p "${work}/dest/${rel}"
-  [[ ! -L "${work}/dest/${rel}" ]]
-  rsync -a "${work}/stage/${rel}/" "${work}/dest/${rel}/"
-done < <(cd "${work}/stage" && find . -type d -name node_modules -prune -printf '%P\n')
-
+copy_node_modules "${work}/stage" "${work}/dest"
 [[ "$(cat "${work}/outside/keep")" == "keep" ]]
 [[ ! -e "${work}/outside/pkg/file" ]]
 [[ "$(stat -c '%F' "${work}/dest/node_modules")" == "directory" ]]
+[[ "$(stat -c '%F' "${work}/dest/indus-bot-core/node_modules")" == "directory" ]]
 [[ "$(cat "${work}/dest/node_modules/pkg/file")" == "root-pkg" ]]
 [[ "$(cat "${work}/dest/indus-bot-core/node_modules/pkg/file")" == "nested-pkg" ]]
 echo "node_modules symlinks were replaced without writing outside the install."
