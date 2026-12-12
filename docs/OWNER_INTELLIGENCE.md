@@ -24,6 +24,12 @@ Local models, no paid API without approval, a split between planning and executi
 
 `prepareOutreach` records that a carrier email or call may be drafted only when consent is present and the lead is not suppressed. The function's `sent` field is false. It does not contact Voxyrn, Mailforge, or a social network. Registering a social account with `impersonation: true` is refused.
 
+## Anonymized survey findings
+
+Responses are still being collected. Nothing from that survey was imported in this change.
+
+`POST /api/owner/survey` accepts 1 to 40 consolidated findings only when `ownerApproved` is true. Each finding is stored as `opinion` or `fact`. An opinion is labeled “Opinion, not a verified fact” and is not promoted. The table has no respondent, email, name, or address column. A payload that carries one of those keys, or a statement with an email or a phone number, is rejected. Statements are encrypted with the owner key.
+
 ## Panel
 
 The hub Voice tab is owner-login only. It auditions an agent, sets speed, pause, language, and breath frequency, and can stop the active job. Speaking animation follows the live queue, not a timer pretending to talk.

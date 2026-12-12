@@ -60,7 +60,7 @@ export function hubPage(): string {
     .pend { color:var(--brass); text-decoration:none; font-size:13px; font-weight:600; }
     .pend:hover { text-decoration:underline; }
     .bad { color: var(--bad); }
-    .speaking { border-color: var(--live); box-shadow: 0 0 0 1px var(--live); }
+    .speaking { border-color: var(--live); box-shadow: 0 0 calc(8px + var(--amp, 0) * 28px) var(--live); }
     audio { width: 100%; margin-top: 8px; }
     @media (max-width: 900px) { h1 { font-size: 32px; } }
     @media (max-width: 560px) { header, main, nav { padding-left:14px; padding-right:14px; } .grid { grid-template-columns:1fr; } article.bot { min-height:0; } }
@@ -199,7 +199,7 @@ export function hubPage(): string {
       const cards = agents.map(agent => '<article class="'+(speaking.has(agent.agent)?'speaking':'')+'" data-agent="'+esc(agent.agent)+'"><h2>'+esc(agent.name)+'</h2><p class="sub">'+esc(agent.voiceId)+' · '+esc(agent.engine)+'</p><p>'+esc(agent.personality)+'</p><p class="sub">'+esc(agent.duty)+'</p></article>').join('');
       const assets = (data.assets || []).map(item => '<li>'+esc(item.id)+': '+(item.present ? 'present' : 'not on this machine')+'</li>').join('');
       const history = (data.history || []).map(item => '<li>'+esc(item.agent)+' · '+(item.spoken ? 'spoke' : 'did not speak')+' · '+esc(item.reason)+'</li>').join('');
-      shell('Voice', '<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Speaking: '+(health.speaking && health.speaking.length ? esc(health.speaking.join(', ')) : 'nobody')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Hands-free preference. This does not open the microphone.</label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" id="talk">Push to talk</button> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Owner memory</h2><p class="sub">Private notes stay in this login. They are not given to customer agents.</p><label>Workspace<select id="ws"><option value="personal">Personal and professional</option><option value="agency">INDUS Web Agency</option><option value="carrier-directory">Carrier Directory</option><option value="transports">INDUS Transports LLC</option></select></label><label>Title<input id="mem-title"></label><label>Note<textarea id="mem-body"></textarea></label><button type="button" class="primary" id="mem-save">Save note</button><div id="memories"></div></article>', 'voice');
+      shell('Voice', '<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Speaking: '+(health.speaking && health.speaking.length ? esc(health.speaking.join(', ')) : 'nobody')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Save a hands-free preference. Listening stays off until a recognizer is accepted.</label><label>Specialist voice<select id="voice-pick"><option value="">Approved voice</option>'+(data.kokoroVoices||[]).map(id => '<option value="'+esc(id)+'">'+esc(id)+'</option>').join('')+'</select></label><label>Say instead of<input id="say-term" placeholder="INDUS"></label><label>Pronounce as<input id="say-as" placeholder="Indus"></label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" id="mic">Allow microphone</button> <button type="button" class="ghost" id="talk">Hold to talk</button> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Conversation</h2><ul id="turns">'+((data.conversation||[]).map(turn => '<li>'+esc(turn.role)+' · '+esc(turn.agent)+' · '+esc(turn.text)+'</li>').join('') || '<li>No turns yet.</li>')+'</ul><p class="sub">Turns are text only. Microphone audio is not stored.</p></article><article><h2>Anonymized survey findings</h2><p class="sub">Responses are still being collected. Import a consolidated line only after you approve it. An opinion is not a verified fact. Names, emails, and respondent ids are refused.</p><label>Standing<select id="survey-standing"><option value="opinion">Opinion</option><option value="fact">Fact</option></select></label><label>Finding<textarea id="survey-text"></textarea></label><label class="check"><input id="survey-ok" type="checkbox"> I approve importing this anonymized finding</label><button type="button" class="primary" id="survey-save">Import finding</button><div id="surveys"></div></article><article><h2>Owner memory</h2><p class="sub">Private notes stay in this login. They are not given to customer agents.</p><label>Workspace<select id="ws"><option value="personal">Personal and professional</option><option value="agency">INDUS Web Agency</option><option value="carrier-directory">Carrier Directory</option><option value="transports">INDUS Transports LLC</option></select></label><label>Title<input id="mem-title"></label><label>Note<textarea id="mem-body"></textarea></label><button type="button" class="primary" id="mem-save">Save note</button><div id="memories"></div></article>', 'voice');
       document.getElementById('lang').value = settings.language || 'auto';
       let lastId = '';
       async function loadMemory(){
@@ -208,39 +208,113 @@ export function hubPage(): string {
         document.querySelectorAll('[data-del]').forEach(btn => btn.onclick = async () => { await api('/api/owner/memory/'+btn.dataset.del+'?workspace='+encodeURIComponent(document.getElementById('ws').value), { method:'DELETE' }); loadMemory(); });
       }
       document.getElementById('ws').onchange = loadMemory;
+      let micStream = null;
+      let audioCtx = null;
+      let meterSource = null;
       document.getElementById('save-voice').onclick = async () => {
-        await api('/api/voice/settings', { method:'POST', body: JSON.stringify({ language: document.getElementById('lang').value, speed: Number(document.getElementById('speed').value), pauseMs: Number(document.getElementById('pause').value), breathEvery: Number(document.getElementById('breath').value), handsFree: document.getElementById('hands').checked, commanderVoice: 'afzal-v2' }) });
-        document.getElementById('voice-note').textContent = 'Saved. AFZAL V2 remains the Commander reference.';
+        const who = document.getElementById('who').value;
+        const pick = document.getElementById('voice-pick').value;
+        const term = document.getElementById('say-term').value.trim();
+        const say = document.getElementById('say-as').value.trim();
+        const dictionary = Array.isArray(settings.dictionary) ? settings.dictionary.slice() : [];
+        if (term && say) dictionary.push({ term, say });
+        const voices = {};
+        if (who && who !== 'commander' && pick) voices[who] = pick;
+        const saved = await api('/api/voice/settings', { method:'POST', body: JSON.stringify({ language: document.getElementById('lang').value, speed: Number(document.getElementById('speed').value), pauseMs: Number(document.getElementById('pause').value), breathEvery: Number(document.getElementById('breath').value), handsFree: document.getElementById('hands').checked, commanderVoice: 'afzal-v2', voices, dictionary }) });
+        settings.dictionary = saved.dictionary || dictionary;
+        document.getElementById('voice-note').textContent = document.getElementById('hands').checked
+          ? 'Saved. AFZAL V2 remains the Commander reference. Hands-free is remembered, and the microphone stays off until recognition is accepted.'
+          : 'Saved. AFZAL V2 remains the Commander reference.';
       };
-      document.getElementById('talk').onclick = async () => {
+      document.getElementById('mic').onclick = async () => {
         const note = document.getElementById('voice-note');
-        try { await api('/api/voice/hear', { method:'POST', body: '{}' }); }
-        catch (error) { note.className = 'bad'; note.textContent = error.message; }
+        note.className = 'sub';
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { note.className = 'bad'; note.textContent = 'This browser has no microphone API.'; return; }
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          note.textContent = 'Microphone permission granted for this page. Recognition is not installed, so speech will not be transcribed.';
+        } catch (error) { note.className = 'bad'; note.textContent = 'Microphone permission was refused.'; }
+      };
+      document.getElementById('talk').onpointerdown = async () => {
+        const note = document.getElementById('voice-note');
+        if (!micStream) { note.className = 'bad'; note.textContent = 'Allow the microphone before holding to talk.'; return; }
+        const recorder = new MediaRecorder(micStream);
+        const parts = [];
+        recorder.ondataavailable = (event) => { if (event.data && event.data.size) parts.push(event.data); };
+        recorder.onstop = async () => {
+          const blob = new Blob(parts);
+          parts.length = 0;
+          try { await api('/api/voice/hear', { method:'POST', body: JSON.stringify({ bytes: blob.size }) }); }
+          catch (error) { note.className = 'bad'; note.textContent = error.message; }
+        };
+        recorder.start();
+        const stop = () => { if (recorder.state === 'recording') recorder.stop(); document.getElementById('talk').onpointerup = null; document.getElementById('talk').onpointerleave = null; };
+        document.getElementById('talk').onpointerup = stop;
+        document.getElementById('talk').onpointerleave = stop;
       };
       document.getElementById('stop-voice').onclick = async () => {
         await api('/api/voice/cancel', { method:'POST', body: JSON.stringify({ id: lastId }) });
         const player = document.getElementById('player');
         if (player) { player.pause(); player.removeAttribute('src'); }
       };
+      function playClip(b64, agent){
+        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        const player = document.getElementById('player');
+        return new Promise((resolve) => {
+          player.onended = () => { URL.revokeObjectURL(url); resolve(); };
+          player.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+          player.src = url;
+          if (!audioCtx) audioCtx = new AudioContext();
+          if (!meterSource) {
+            meterSource = audioCtx.createMediaElementSource(player);
+            const analyser = audioCtx.createAnalyser();
+            meterSource.connect(analyser);
+            analyser.connect(audioCtx.destination);
+            const data = new Uint8Array(analyser.fftSize);
+            const tick = () => {
+              analyser.getByteTimeDomainData(data);
+              let peak = 0;
+              for (let i = 0; i < data.length; i += 1) peak = Math.max(peak, Math.abs(data[i] - 128));
+              const card = document.querySelector('[data-agent="'+agent+'"]');
+              if (card) card.style.setProperty('--amp', String(peak / 128));
+              if (!player.paused && !player.ended) requestAnimationFrame(tick);
+            };
+            player._tick = tick;
+          }
+          const started = player.play();
+          if (player._tick) player._tick();
+          if (started && started.catch) started.catch(() => resolve());
+        });
+      }
       document.getElementById('audition').onclick = async () => {
         const note = document.getElementById('voice-note');
         note.className = 'sub'; note.textContent = '';
+        const agent = document.getElementById('who').value;
         try {
-          const result = await api('/api/voice/speak', { method:'POST', body: JSON.stringify({ agent: document.getElementById('who').value, text: document.getElementById('line').value, mood: document.getElementById('mood').value, priority: 'owner' }) });
-          lastId = result.id || '';
-          const clips = (result.chunks || []).filter(chunk => chunk.wavBase64);
-          const player = document.getElementById('player');
-          for (let i = 0; i < clips.length; i += 1) {
-            await new Promise((resolve) => {
-              player.onended = resolve;
-              player.onerror = resolve;
-              player.src = 'data:audio/wav;base64,'+clips[i].wavBase64;
-              const started = player.play();
-              if (started && started.catch) started.catch(() => resolve());
-              if (!clips[i].wavBase64) resolve();
-            });
+          const headers = { 'content-type': 'application/json' };
+          if (csrf) headers['x-csrf-token'] = csrf;
+          const response = await fetch('/api/voice/speak/stream', { method:'POST', headers, body: JSON.stringify({ agent, text: document.getElementById('line').value, mood: document.getElementById('mood').value, priority: 'owner' }) });
+          if (!response.ok || !response.body) throw new Error('Speech failed.');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let pending = '';
+          let reason = '';
+          while (true) {
+            const step = await reader.read();
+            pending += decoder.decode(step.value || new Uint8Array(), { stream: !step.done });
+            const lines = pending.split('\\n');
+            pending = lines.pop() || '';
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              const event = JSON.parse(line);
+              if (event.type === 'error') throw new Error(event.error);
+              if (event.type === 'done') { lastId = event.id || lastId; reason = event.reason || reason; }
+              if (event.type === 'chunk' && event.chunk && event.chunk.wavBase64) await playClip(event.chunk.wavBase64, agent);
+            }
+            if (step.done) break;
           }
-          note.textContent = result.reason || 'Spoken.';
+          note.textContent = reason || 'No audio was produced.';
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
       };
       document.getElementById('mem-save').onclick = async () => {
@@ -249,7 +323,23 @@ export function hubPage(): string {
         document.getElementById('mem-body').value = '';
         loadMemory();
       };
+      async function loadSurvey(){
+        const survey = await api('/api/owner/survey');
+        document.getElementById('surveys').innerHTML = (survey.findings || []).map(row => '<p><b>'+esc(row.label)+'</b><br>'+esc(row.statement)+'</p>').join('') || '<p class="sub">No approved findings yet.</p>';
+      }
+      document.getElementById('survey-save').onclick = async () => {
+        const note = document.getElementById('voice-note');
+        try {
+          await api('/api/owner/survey', { method:'POST', body: JSON.stringify({ ownerApproved: document.getElementById('survey-ok').checked === true, findings: [{ statement: document.getElementById('survey-text').value, standing: document.getElementById('survey-standing').value, confidence: document.getElementById('survey-standing').value === 'fact' ? 0.9 : 0.5 }] }) });
+          document.getElementById('survey-text').value = '';
+          document.getElementById('survey-ok').checked = false;
+          note.className = 'sub';
+          note.textContent = 'Imported. Opinions stay labeled as opinions.';
+          loadSurvey();
+        } catch (error) { note.className = 'bad'; note.textContent = error.message; }
+      };
       loadMemory();
+      loadSurvey();
       timer = setInterval(async () => { if (document.hidden || !document.getElementById('who')) return; try { const live = await api('/api/voice'); const now = new Set((live.health && live.health.speaking) || []); document.querySelectorAll('[data-agent]').forEach(card => card.classList.toggle('speaking', now.has(card.dataset.agent))); } catch (e) { if (e.status === 401) boot(); } }, 2000);
     }
     function auth(setup){

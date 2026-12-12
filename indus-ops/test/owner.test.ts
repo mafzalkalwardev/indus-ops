@@ -5,7 +5,9 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { recall } from '../src/memory';
+import { recentTurns, recordTurn } from '../src/conversation';
 import { correctOwner, deleteOwner, exportOwner, readKnowledge, recallOwner, refreshKnowledge, rememberOwner } from '../src/owner';
+import { importSurveyFindings, readSurveyFindings } from '../src/survey';
 import { prepareOutreach, registerSocialAccount } from '../src/outreach';
 
 const key = randomBytes(32);
@@ -32,6 +34,22 @@ it('keeps owner memory encrypted, isolated, correctable, and deletable', () => {
   expect(exportOwner(db, key, 'personal').records).toEqual([]);
   expect(rememberOwner(db, key, { workspace: 'personal', kind: 'note', title: 'task', body: 'Ask about task-1.', provenance: 'owner-panel', confidence: 1 }).ok).toBe(true);
   expect(recall(db, { reader: 'commander' }).some((row) => row.body.includes('Afzal'))).toBe(false);
+});
+
+it('imports only owner-approved anonymized findings', () => {
+  const db = new Database(':memory:');
+  expect(importSurveyFindings(db, key, { ownerApproved: false, findings: [{ statement: 'Owners prefer short answers.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(false);
+  expect(importSurveyFindings(db, key, { ownerApproved: true, respondentEmail: 'a@b.c', findings: [{ statement: 'Short answers.', standing: 'opinion', confidence: 0.4 }] }).ok).toBe(false);
+  const saved = importSurveyFindings(db, key, { ownerApproved: true, findings: [{ statement: 'Consolidated respondents prefer a direct explanation.', standing: 'opinion', confidence: 0.6 }, { statement: 'The public profile name is Muhammad Afzal Kalwar.', standing: 'fact', confidence: 1 }] });
+  expect(saved.ok).toBe(true);
+  const rows = readSurveyFindings(db, key);
+  expect(rows.map((row) => row.standing)).toEqual(['fact', 'opinion']);
+  expect(rows.find((row) => row.standing === 'opinion')?.label).toContain('not a verified fact');
+  const stored = db.prepare(`SELECT statement_enc FROM survey_findings`).all() as { statement_enc: string }[];
+  expect(stored.every((row) => !row.statement_enc.includes('direct explanation'))).toBe(true);
+  recordTurn(db, { agent: 'commander', role: 'owner', text: 'Check the host.', detail: 'typed' });
+  recordTurn(db, { agent: 'commander', role: 'agent', text: 'English spans were spoken.', detail: 'reply' });
+  expect(recentTurns(db).map((turn) => turn.role)).toEqual(['owner', 'agent']);
 });
 
 it('records project evidence without inventing completion', () => {

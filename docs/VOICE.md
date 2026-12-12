@@ -2,7 +2,20 @@
 
 This is the shared offline voice path for the INDUS Ops hub. It does not change Voxyrn, and it does not copy the owner's voice recordings into git.
 
-The build machine used for this change did not have `/home/ubuntu/indus-voice-lab` or `/opt/voxyrn/models`. Every engine was probed and reported missing. No large model was downloaded. Neural latency, RAM, and pronunciation were not measured, because the files were not here. That is not a production acceptance test.
+The build machine used for this change did not have `/home/ubuntu/indus-voice-lab` or `/opt/voxyrn/models`. Every engine was probed and reported missing. No large model was downloaded. About 245 GB was free, so disk space was not the reason. Neural latency and Kokoro RAM were not measured, because the files were not here. That is not a production acceptance test.
+
+A control-plane run on this machine, with a fake synthesizer and no model weights, recorded:
+
+| Step | Result |
+|---|---|
+| Delivery plan, mixed English and Urdu, mean of 200 | 23 µs |
+| 220 ms silence WAV, mean of 100 | 15 µs |
+| Probe of the six default paths, all missing | 255 µs |
+| First speak through the queue with a tiny stand-in WAV | 1266 µs, 1 synthesizer call |
+| Same line again, served from the WAV cache | 263 µs, 0 new synthesizer calls |
+| Process RSS change across those two speaks | about 284 KB |
+
+The cache holds at most 32 speech clips or 2 MB, whichever comes first. Silence is not cached. These numbers are not Kokoro or AFZAL V2 latency.
 
 ## What is accepted
 
@@ -37,7 +50,11 @@ Supported moods are calm, professional, humorous, empathetic, and urgent. They c
 
 Urdu in Arabic script, Sindhi letters such as ٻ, and a Roman Urdu sentence are withheld. They are not sent to Kokoro, Piper, or Chatterbox. Mixed text can speak the English span and withhold the rest. The response says so.
 
-Push to talk calls the recognizer route. With no accepted Urdu or Sindhi model installed, that route refuses and does not invent a transcript. Hands-free is a saved preference. It does not open the microphone.
+The microphone button calls `getUserMedia` only after a click. Hold-to-talk records while the button is down, then tells the recognizer route how many bytes were captured. The route returns 409, discards that audio, and stores nothing. Hands-free is a saved preference. It does not open the microphone and it does not loop, because no recognizer has been accepted.
+
+Audition uses a streaming response. Each speech or silence chunk is written as soon as it exists. Stop aborts the job and pauses the player. While a clip is playing, the agent's card glow follows the audio amplitude. With no model files, an audition has no speech clips, so that glow is not demonstrated here.
+
+A specialist can be pointed at another id from the 28 English Kokoro voices. An unknown id is ignored. Commander stays on AFZAL V2. Pronunciation pairs are saved with the other delivery settings in `voice_pref`. Typed turns are kept in `voice_turns`, text only, last 200. They are not sent to a paid API and they are not model context. There is no speech model here that could use them.
 
 ## Queue
 
@@ -84,4 +101,8 @@ Remove this branch's deploy. The hub's older page has no Voice tab. Owner notes 
 
 ## What passed here
 
-Unit tests covered the 19 assignments, markup stripping, Urdu and Sindhi withholding, one shared Kokoro object, priority, cancellation, missing-file behavior, encrypted owner memory, workspace isolation, and the Back to INDUS Ops link. They did not play AFZAL V2.
+Unit tests covered the 19 assignments, markup stripping, Urdu and Sindhi withholding, one shared Kokoro object, priority, cancellation, the speech cache, specialist voice changes inside the Kokoro list, Commander staying on AFZAL V2, missing-file behavior, encrypted owner memory, workspace isolation, anonymized survey import, and the Back to INDUS Ops link. They did not play AFZAL V2.
+
+## Not done
+
+Kokoro and Chatterbox are not wired to an ONNX or Python runtime in this process. Urdu and Sindhi are not spoken and not transcribed. Custom voice cloning for those languages was not run. Hands-free conversation does not listen. No survey responses were imported. No production service was restarted.

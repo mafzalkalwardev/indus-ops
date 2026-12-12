@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { probeVoiceAssets, type VoicePaths } from './assets';
 import { planDelivery, silenceFor, type DeliverySettings, type Mood } from './delivery';
 import { applyPronunciation, DEFAULT_PRONUNCIATIONS, type Pronunciation } from './pronounce';
-import { AGENT_VOICES, assignmentReport, voiceFor, AFZAL_V2, type AgentVoice } from './registry';
+import { AGENT_VOICES, assignmentReport, voiceFor, AFZAL_V2, KOKORO_V1_ENGLISH, type AgentVoice } from './registry';
 import { wavDurationMs } from './wav';
 
 export type SynthRequest = {
@@ -75,6 +75,11 @@ export function createVoiceService(options: {
   const maxQueue = options.maxQueue ?? 8;
   let settings = { ...DEFAULT_SETTINGS };
   let dictionary: Pronunciation[] = [...DEFAULT_PRONUNCIATIONS];
+  const specialistVoices: Record<string, string> = {};
+  const cache = new Map<string, Buffer>();
+  let cacheBytes = 0;
+  let cacheHits = 0;
+  let cacheMisses = 0;
   let sharedKokoro: { id: 'kokoro'; loads: number } | null = null;
   const queue: Job[] = [];
   const running = new Map<string, Job>();
@@ -98,7 +103,33 @@ export function createVoiceService(options: {
       queueDepth: queue.length,
       speaking: [...running.values()].map((job) => job.agent),
       maxConcurrent,
+      cacheHits,
+      cacheMisses,
+      cacheEntries: cache.size,
+      cacheBytes,
     };
+  }
+
+  function rememberWav(key: string, wav: Buffer): void {
+    const previous = cache.get(key);
+    if (previous) cacheBytes -= previous.length;
+    cache.delete(key);
+    cache.set(key, wav);
+    cacheBytes += wav.length;
+    while (cache.size > 32 || cacheBytes > 2_000_000) {
+      const oldest = cache.keys().next().value;
+      if (!oldest) break;
+      const buf = cache.get(oldest);
+      cache.delete(oldest);
+      if (buf) cacheBytes -= buf.length;
+    }
+  }
+
+  function spokenVoice(agent: AgentVoice): AgentVoice {
+    if (agent.agent === 'commander') return { ...agent, voiceId: AFZAL_V2 };
+    const chosen = specialistVoices[agent.agent];
+    if (chosen && (KOKORO_V1_ENGLISH as readonly string[]).includes(chosen)) return { ...agent, voiceId: chosen };
+    return agent;
   }
 
   function pump() {
@@ -131,7 +162,7 @@ export function createVoiceService(options: {
     });
   }
 
-  async function render(agent: AgentVoice, text: string, mood: Mood, signal: AbortSignal): Promise<SpeakResult> {
+  async function render(agent: AgentVoice, text: string, mood: Mood, signal: AbortSignal, onChunk?: (chunk: VoiceChunk) => void): Promise<SpeakResult> {
     const status = options.paths ? probeVoiceAssets(options.paths) : probeVoiceAssets();
     const plan = planDelivery(text, settings, mood, status.expressiveTokens, settings.language);
     const chunks: VoiceChunk[] = [];
@@ -152,6 +183,10 @@ export function createVoiceService(options: {
     const synth = options.synth;
     const synthEngine: 'chatterbox-nano' | 'kokoro' | 'piper' = engine === 'piper' || engine === 'chatterbox-nano' ? engine : 'kokoro';
     let seq = 0;
+    const push = (chunk: VoiceChunk) => {
+      chunks.push(chunk);
+      onChunk?.(chunk);
+    };
     for (const piece of plan.pieces) {
       if (signal.aborted) {
         return { id: '', agent: agent.agent, voiceId: agent.voiceId, engine, cancelled: true, spoken, reason: 'Cancelled.', chunks, stripped: plan.stripped, withheld: plan.withheld, durationMs: chunks.reduce((sum, chunk) => sum + chunk.durationMs, 0) };
@@ -159,22 +194,35 @@ export function createVoiceService(options: {
       if (piece.kind === 'silence') {
         if (!englishReady || !synth) continue;
         const wav = silenceFor(piece.pauseMs);
-        chunks.push({ seq: seq++, kind: 'silence', text: '', wavBase64: wav.toString('base64'), durationMs: piece.pauseMs });
+        push({ seq: seq++, kind: 'silence', text: '', wavBase64: wav.toString('base64'), durationMs: piece.pauseMs });
         continue;
       }
       if (!piece.speakable) {
-        chunks.push({ seq: seq++, kind: 'withheld', text: piece.text, wavBase64: '', durationMs: 0 });
+        push({ seq: seq++, kind: 'withheld', text: piece.text, wavBase64: '', durationMs: 0 });
         continue;
       }
       if (!englishReady || !synth) {
-        chunks.push({ seq: seq++, kind: 'withheld', text: piece.text, wavBase64: '', durationMs: 0 });
+        push({ seq: seq++, kind: 'withheld', text: piece.text, wavBase64: '', durationMs: 0 });
         continue;
       }
       const spokenText = applyPronunciation(piece.text, dictionary, 'en');
-      const wav = await synth({ text: spokenText, voiceId: agent.voiceId, engine: synthEngine, speed: piece.speed, signal });
+      const key = `${synthEngine}|${agent.voiceId}|${piece.speed}|${spokenText}`;
+      let wav = cache.get(key);
+      if (wav) {
+        cacheHits += 1;
+        cache.delete(key);
+        cache.set(key, wav);
+      } else {
+        wav = await synth({ text: spokenText, voiceId: agent.voiceId, engine: synthEngine, speed: piece.speed, signal });
+        if (signal.aborted) {
+          return { id: '', agent: agent.agent, voiceId: agent.voiceId, engine, cancelled: true, spoken, reason: 'Cancelled.', chunks, stripped: plan.stripped, withheld: plan.withheld, durationMs: chunks.reduce((sum, chunk) => sum + chunk.durationMs, 0) };
+        }
+        cacheMisses += 1;
+        rememberWav(key, wav);
+      }
       spoken = true;
       reason = 'Spoke with the configured engine.';
-      chunks.push({ seq: seq++, kind: 'speech', text: spokenText, wavBase64: wav.toString('base64'), durationMs: wavDurationMs(wav) });
+      push({ seq: seq++, kind: 'speech', text: spokenText, wavBase64: wav.toString('base64'), durationMs: wavDurationMs(wav) });
     }
     if (spoken && plan.withheld.length) reason = 'English spans were spoken. Urdu or Sindhi spans were not sent to an English voice.';
     else if (spoken) reason = 'Spoke with the configured engine.';
@@ -197,9 +245,9 @@ export function createVoiceService(options: {
   return {
     health,
     assignments: assignmentReport,
-    agents: () => AGENT_VOICES.map((item) => ({ ...item, selected: item.agent === 'commander' ? settings.commanderVoice === item.voiceId : true })),
-    settings() { return { ...settings, dictionary }; },
-    updateSettings(patch: Partial<typeof settings>, nextDictionary?: Pronunciation[]) {
+    agents: () => AGENT_VOICES.map((item) => ({ ...spokenVoice(item), selected: item.agent !== 'commander' || settings.commanderVoice === AFZAL_V2 })),
+    settings() { return { ...settings, dictionary, voices: { ...specialistVoices } }; },
+    updateSettings(patch: Partial<typeof settings> & { voices?: Record<string, string>; dictionary?: Pronunciation[] }, nextDictionary?: Pronunciation[]) {
       settings = {
         ...settings,
         speed: clamp(patch.speed ?? settings.speed, 0.8, 1.3),
@@ -207,14 +255,22 @@ export function createVoiceService(options: {
         breathEvery: Math.round(clamp(patch.breathEvery ?? settings.breathEvery, 0, 6)),
         language: patch.language === 'auto' || patch.language === 'en' || patch.language === 'ur' || patch.language === 'sd' ? patch.language : settings.language,
         handsFree: patch.handsFree === undefined ? settings.handsFree : patch.handsFree === true,
-        commanderVoice: patch.commanderVoice === AFZAL_V2 ? AFZAL_V2 : settings.commanderVoice,
+        commanderVoice: AFZAL_V2,
       };
-      if (nextDictionary) dictionary = nextDictionary.slice(0, 40);
+      const incoming = nextDictionary || patch.dictionary;
+      if (incoming) dictionary = incoming.filter((entry) => entry && /^[A-Za-z][A-Za-z0-9 .-]{0,40}$/.test(entry.term) && entry.say && entry.say.length <= 80).slice(0, 40);
+      if (patch.voices) {
+        for (const [agent, voiceId] of Object.entries(patch.voices)) {
+          if (agent === 'commander') continue;
+          if ((KOKORO_V1_ENGLISH as readonly string[]).includes(String(voiceId))) specialistVoices[agent] = String(voiceId);
+        }
+      }
       return this.settings();
     },
     history() { return history.map((item) => ({ id: item.id, agent: item.agent, spoken: item.spoken, reason: item.reason, durationMs: item.durationMs })); },
-    speak(input: { agent: string; text: string; mood?: Mood; priority?: number }) {
-      const agent = voiceFor(input.agent);
+    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; onChunk?: (chunk: VoiceChunk) => void }) {
+      const base = voiceFor(input.agent);
+      const agent = base ? spokenVoice(base) : null;
       if (!agent) return Promise.reject(new Error('Unknown agent voice.'));
       const text = String(input.text || '').trim();
       if (!text || text.length > 2000) return Promise.reject(new Error('Speech needs 1 to 2000 characters.'));
@@ -228,7 +284,7 @@ export function createVoiceService(options: {
         abort,
         resolve: () => undefined,
         run: async () => {
-          const result = await render(agent, text, input.mood || 'professional', abort.signal);
+          const result = await render(agent, text, input.mood || 'professional', abort.signal, input.onChunk);
           result.id = id;
           return result;
         },

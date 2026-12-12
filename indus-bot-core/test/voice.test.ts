@@ -125,6 +125,25 @@ it('reports missing engines instead of inventing speech', async () => {
   expect(result.spoken).toBe(false);
   expect(result.chunks.some((chunk) => chunk.kind === 'speech')).toBe(false);
   expect(result.reason).toContain('AFZAL V2');
+  let calls = 0;
+  const cached = createVoiceService({
+    paths: readyPaths(),
+    synth: async () => { calls += 1; return wav(); },
+  });
+  const first = await cached.speak({ agent: 'monitor', text: 'Check the host.' });
+  const second = await cached.speak({ agent: 'monitor', text: 'Check the host.' });
+  expect(first.spoken).toBe(true);
+  expect(second.spoken).toBe(true);
+  expect(calls).toBe(1);
+  expect(cached.health().cacheHits).toBeGreaterThan(0);
+  cached.updateSettings({ voices: { monitor: 'bm_fable' } });
+  expect(cached.agents().find((item) => item.agent === 'monitor')?.voiceId).toBe('bm_fable');
+  cached.updateSettings({ voices: { monitor: 'not-a-voice' }, commanderVoice: 'bm_daniel' });
+  expect(cached.agents().find((item) => item.agent === 'monitor')?.voiceId).toBe('bm_fable');
+  expect(cached.agents().find((item) => item.agent === 'commander')?.voiceId).toBe('afzal-v2');
+  const seen: string[] = [];
+  await cached.speak({ agent: 'seo', text: 'Review the page.', onChunk: (chunk) => seen.push(chunk.kind) });
+  expect(seen).toContain('speech');
   const mixed = await voice.speak({ agent: 'commander', text: 'Good morning. یہ اردو ہے۔' });
   expect(mixed.reason).toContain('AFZAL V2');
   const installed = createVoiceService({ paths: readyPaths() });
