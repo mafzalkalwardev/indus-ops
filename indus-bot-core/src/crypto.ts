@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PREFIX = 'enc:v1:';
@@ -33,18 +33,36 @@ export function loadKey(envValue: string | undefined, dir: string): Buffer {
   return key;
 }
 
+function readRoleToken(file: string, fleetToken: string): string {
+  if (!existsSync(file)) return '';
+  const text = readFileSync(file, 'utf8').trim();
+  return text.length >= 16 && text !== fleetToken ? text : '';
+}
+
 export function ensureRoleToken(dir: string, role: 'commander' | 'scheduler', envValue?: string, fleetToken = ''): string {
   if (envValue && envValue.length >= 16 && envValue !== fleetToken) return envValue;
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${role}.token`);
-  if (existsSync(file)) {
-    const text = readFileSync(file, 'utf8').trim();
-    if (text.length >= 16 && text !== fleetToken) return text;
-  }
+  const existing = readRoleToken(file, fleetToken);
+  if (existing) return existing;
   const created = randomBytes(24).toString('hex');
-  writeFileSync(file, `${created}\n`, { mode: 0o600 });
-  try { chmodSync(file, 0o600); } catch { /* not unix */ }
-  return created;
+  try {
+    const fd = openSync(file, 'wx', 0o600);
+    try {
+      writeFileSync(fd, `${created}\n`);
+    } finally {
+      closeSync(fd);
+    }
+    return created;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const stored = readRoleToken(file, fleetToken);
+    if (stored) return stored;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+  throw new Error(`The ${role} token file was not ready.`);
 }
 
 export function safeEqual(a: string, b: string): boolean {
