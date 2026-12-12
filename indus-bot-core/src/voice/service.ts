@@ -200,7 +200,7 @@ export function createVoiceService(options: {
         speed: clamp(patch.speed ?? settings.speed, 0.8, 1.3),
         pauseMs: Math.round(clamp(patch.pauseMs ?? settings.pauseMs, 80, 800)),
         breathEvery: Math.round(clamp(patch.breathEvery ?? settings.breathEvery, 0, 6)),
-        language: patch.language === 'en' || patch.language === 'ur' || patch.language === 'sd' ? patch.language : settings.language,
+        language: patch.language === 'auto' || patch.language === 'en' || patch.language === 'ur' || patch.language === 'sd' ? patch.language : settings.language,
         handsFree: patch.handsFree === undefined ? settings.handsFree : patch.handsFree === true,
         commanderVoice: patch.commanderVoice === AFZAL_V2 ? AFZAL_V2 : settings.commanderVoice,
       };

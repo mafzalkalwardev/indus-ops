@@ -19,13 +19,14 @@ it('keeps owner memory encrypted, isolated, correctable, and deletable', () => {
   expect(stored.body_enc).not.toContain('direct explanation');
   expect(recallOwner(db, key, 'agency')).toEqual([]);
   expect(recallOwner(db, key, 'personal')[0].body).toContain('direct explanation');
-  expect(rememberOwner(db, key, { workspace: 'personal', kind: 'note', title: 'secret', body: 'api_key: sk-live-secret', provenance: 'no', confidence: 1 }).ok).toBe(false);
+  expect(rememberOwner(db, key, { workspace: 'personal', kind: 'note', title: 'secret', body: 'api_key: sk-live-secretvalue123', provenance: 'no', confidence: 1 }).ok).toBe(false);
   const corrected = correctOwner(db, key, saved.id, { workspace: 'personal', kind: 'correction', title: 'Call me Afzal', body: 'Prefer the short version.', provenance: 'owner-correction', confidence: 1 });
   expect(corrected.ok).toBe(true);
   expect(recallOwner(db, key, 'personal').map((row) => row.body)).toEqual(['Prefer the short version.']);
   const current = recallOwner(db, key, 'personal')[0];
   expect(deleteOwner(db, current.id, 'personal').ok).toBe(true);
   expect(exportOwner(db, key, 'personal').records).toEqual([]);
+  expect(rememberOwner(db, key, { workspace: 'personal', kind: 'note', title: 'task', body: 'Ask about task-1.', provenance: 'owner-panel', confidence: 1 }).ok).toBe(true);
   expect(recall(db, { reader: 'commander' }).some((row) => row.body.includes('Afzal'))).toBe(false);
 });
 

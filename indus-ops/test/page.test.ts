@@ -11,5 +11,6 @@ it('renders the owner board', () => {
   expect(html).toContain('AFZAL V2');
   expect(html).toContain('Push to talk');
   expect(html).toContain('Stop speaking');
+  expect(html).toContain('/api/voice/cancel');
   expect(html).toContain('Speed figures appear only after a recorded benchmark.');
 });

@@ -55,8 +55,7 @@ export function planDelivery(text: string, settings: DeliverySettings, mood: Moo
       ? [{ text: sentence, language: 'ur-roman' as const, speakableOnEnglish: false }]
       : speechSpans(sentence);
     for (const span of spans) {
-      const allowed = forced && forced !== 'auto' ? span.language === forced : span.speakableOnEnglish;
-      if (!allowed || !span.speakableOnEnglish) {
+      if (!span.speakableOnEnglish || (forced === 'en' && span.language !== 'en')) {
         withheld.add(span.language);
         pieces.push({ kind: 'speech', text: span.text.trim(), language: span.language, speakable: false, pauseMs: 0, speed });
         continue;

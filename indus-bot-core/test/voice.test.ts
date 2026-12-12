@@ -54,6 +54,8 @@ it('drops breath markup and does not speak Urdu or Sindhi on an English voice', 
   expect(spoken).not.toContain('Kya haal');
   expect(plan.stripped.some((token) => token.includes('breath'))).toBe(true);
   expect(plan.withheld).toEqual(expect.arrayContaining(['ur', 'sd', 'ur-roman']));
+  const urduSetting = planDelivery('Check the host.', { speed: 1, pauseMs: 200, breathEvery: 0 }, 'professional', { breathTokens: false, emotionIntensity: false }, 'ur');
+  expect(urduSetting.pieces.some((piece) => piece.speakable && piece.text.includes('Check the host'))).toBe(true);
 });
 
 it('uses one Kokoro engine, keeps owner priority, and cancels the active job', async () => {

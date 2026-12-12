@@ -34,7 +34,7 @@ export const OWNER_RULES = [
   'Private owner memory never leaves through a customer agent, a post, an email, or a public API.',
 ];
 
-const SECRET = /(password|api[_-]?key|secret|token|BEGIN [A-Z ]*PRIVATE KEY)\s*[:=]\s*\S+|sk-[a-z0-9]|ghp_[a-z0-9]/i;
+const SECRET = /(?:password|api[_-]?key|secret|token|BEGIN [A-Z ]*PRIVATE KEY)\s*[:=]\s*\S+|(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,})/i;
 
 export type OwnerMemoryInput = {
   workspace: string;

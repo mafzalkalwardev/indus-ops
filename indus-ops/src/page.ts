@@ -217,15 +217,29 @@ export function hubPage(): string {
         try { await api('/api/voice/hear', { method:'POST', body: '{}' }); }
         catch (error) { note.className = 'bad'; note.textContent = error.message; }
       };
-      document.getElementById('stop-voice').onclick = async () => { if (lastId) await api('/api/voice/cancel', { method:'POST', body: JSON.stringify({ id: lastId }) }); voice(); };
+      document.getElementById('stop-voice').onclick = async () => {
+        await api('/api/voice/cancel', { method:'POST', body: JSON.stringify({ id: lastId }) });
+        const player = document.getElementById('player');
+        if (player) { player.pause(); player.removeAttribute('src'); }
+      };
       document.getElementById('audition').onclick = async () => {
         const note = document.getElementById('voice-note');
         note.className = 'sub'; note.textContent = '';
         try {
           const result = await api('/api/voice/speak', { method:'POST', body: JSON.stringify({ agent: document.getElementById('who').value, text: document.getElementById('line').value, mood: document.getElementById('mood').value, priority: 'owner' }) });
           lastId = result.id || '';
-          const speech = (result.chunks || []).find(chunk => chunk.kind === 'speech' && chunk.wavBase64);
-          if (speech) { const player = document.getElementById('player'); player.src = 'data:audio/wav;base64,'+speech.wavBase64; player.play(); }
+          const clips = (result.chunks || []).filter(chunk => chunk.wavBase64);
+          const player = document.getElementById('player');
+          for (let i = 0; i < clips.length; i += 1) {
+            await new Promise((resolve) => {
+              player.onended = resolve;
+              player.onerror = resolve;
+              player.src = 'data:audio/wav;base64,'+clips[i].wavBase64;
+              const started = player.play();
+              if (started && started.catch) started.catch(() => resolve());
+              if (!clips[i].wavBase64) resolve();
+            });
+          }
           note.textContent = result.reason || 'Spoken.';
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
       };
