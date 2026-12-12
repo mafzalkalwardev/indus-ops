@@ -21,6 +21,6 @@ Copy the bundle directory to the SSD. Copy the git checkout, or a `git archive` 
 bash indus-engine/scripts/install-offline.sh /path/to/indus-offline-bundle /path/to/indus-home
 ```
 
-The installer checks every payload checksum and then writes under the home directory you named. `/opt/indus` and `/etc` are refused. A checksum mismatch stops the import. Production is unchanged until a later deploy is approved and run on purpose.
+The installer checks every file named in the checksum list, including `owner.sqlite` when that file was exported. A database that is not in the list, or that is a symlink, is not restored. The destination path is resolved through symlinks before the write. `/opt/indus` and `/etc` are refused even when the path you named is a link into them. A checksum mismatch stops the import. Production is unchanged until a later deploy is approved and run on purpose.
 
 After import, `data/voice-assignments.json` lists the 19 agents and `data/owner.sqlite` is present only when the bundle had one. Speech files are still absent until the operator copies the private model root separately.

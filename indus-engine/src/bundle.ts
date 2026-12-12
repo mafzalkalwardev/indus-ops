@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { voiceAssignments } from './adapters';
 import { readEngineHardware, type EngineHardware } from './hardware';
@@ -14,14 +14,24 @@ function sha256(buf: Buffer | string): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-function hashFile(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    const stream = createReadStream(file);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('error', reject);
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
+function readRegular(file: string): Buffer {
+  const info = lstatSync(file);
+  if (!info.isFile()) throw new Error(`Refusing ${path.basename(file)} because it is not a regular file.`);
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function writeRegular(file: string, data: Buffer | string, mode = 0o600): void {
+  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, mode);
+  try {
+    writeFileSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function assertPortableFile(file: string): void {
@@ -31,12 +41,28 @@ export function assertPortableFile(file: string): void {
   }
 }
 
-export function assertSafeDestination(dest: string, productionRoots = ['/opt/indus', '/etc']): void {
+function canonicalPath(dest: string): string {
   const resolved = path.resolve(dest);
-  if (resolved.includes('..')) throw new Error('Refusing a destination that escapes its root.');
+  const missing: string[] = [];
+  let cursor = resolved;
+  while (!existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    missing.push(path.basename(cursor));
+    cursor = parent;
+  }
+  let real = realpathSync(cursor);
+  for (const part of missing.reverse()) real = path.join(real, part);
+  return real;
+}
+
+export function assertSafeDestination(dest: string, productionRoots = ['/opt/indus', '/etc']): void {
+  const resolved = canonicalPath(dest);
   for (const root of productionRoots) {
-    const banned = path.resolve(root);
-    if (resolved === banned || resolved.startsWith(`${banned}${path.sep}`)) {
+    const lexical = path.resolve(root);
+    let banned = lexical;
+    try { banned = realpathSync(lexical); } catch { /* the production path is not present */ }
+    if (resolved === banned || resolved.startsWith(`${banned}${path.sep}`) || resolved === lexical || resolved.startsWith(`${lexical}${path.sep}`)) {
       throw new Error(`Refusing to write ${resolved}. Production paths stay unchanged until a deploy is approved.`);
     }
   }
@@ -44,7 +70,7 @@ export function assertSafeDestination(dest: string, productionRoots = ['/opt/ind
 
 function writeJson(file: string, value: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  writeRegular(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export async function exportBundle(options: {
@@ -65,17 +91,17 @@ export async function exportBundle(options: {
   writeJson(path.join(payload, 'hardware.json'), options.hardware ?? readEngineHardware());
   if (options.ownerDb) {
     assertPortableFile(options.ownerDb);
-    const info = lstatSync(options.ownerDb);
-    if (!info.isFile() || info.size > 32 * 1024 * 1024) throw new Error('The owner database must be a regular file under 32 MB.');
+    const bytes = readRegular(options.ownerDb);
+    if (bytes.length > 32 * 1024 * 1024) throw new Error('The owner database must be a regular file under 32 MB.');
     const target = path.join(payload, 'owner.sqlite');
-    writeFileSync(target, readFileSync(options.ownerDb), { mode: 0o600 });
+    writeRegular(target, bytes);
   }
   const files: BundleFile[] = [];
   for (const name of readdirSync(payload).sort()) {
     const file = path.join(payload, name);
     assertPortableFile(file);
-    const bytes = lstatSync(file).size;
-    files.push({ path: `payload/${name}`, sha256: await hashFile(file), bytes });
+    const body = readRegular(file);
+    files.push({ path: `payload/${name}`, sha256: sha256(body), bytes: body.length });
   }
   const checksumBody = files.map((item) => `${item.sha256}  ${item.path}`).join('\n') + '\n';
   writeFileSync(path.join(options.dest, 'CHECKSUMS.sha256'), checksumBody, { mode: 0o644 });
@@ -106,21 +132,25 @@ export async function importBundle(options: {
   if (manifest.format !== 'indus-engine-bundle-1') throw new Error('Unrecognized bundle format.');
   const checksumBody = readFileSync(path.join(options.bundle, 'CHECKSUMS.sha256'));
   if (sha256(checksumBody) !== manifest.checksumsSha256) throw new Error('Bundle checksum file does not match the manifest.');
+  const payloads = new Map<string, Buffer>();
   for (const item of manifest.files) {
-    if (item.path.split(/[/\\]/).includes('..')) throw new Error('Refusing a bundle path that escapes the payload.');
+    if (!/^payload\/[A-Za-z0-9._-]+$/.test(item.path)) throw new Error('Refusing a bundle path that escapes the payload.');
     const file = path.join(options.bundle, item.path);
     assertPortableFile(file);
-    const actual = await hashFile(file);
-    if (actual !== item.sha256) throw new Error(`Checksum mismatch for ${item.path}.`);
+    const body = readRegular(file);
+    if (sha256(body) !== item.sha256) throw new Error(`Checksum mismatch for ${item.path}.`);
+    payloads.set(item.path, body);
   }
-  mkdirSync(path.join(options.destHome, 'data'), { recursive: true });
-  let restoredOwnerDb = false;
-  const owner = path.join(options.bundle, 'payload', 'owner.sqlite');
-  if (existsSync(owner)) {
-    writeFileSync(path.join(options.destHome, 'data', 'owner.sqlite'), readFileSync(owner), { mode: 0o600 });
-    restoredOwnerDb = true;
-  }
-  const voices = JSON.parse(readFileSync(path.join(options.bundle, 'payload', 'voice-assignments.json'), 'utf8')) as unknown[];
-  writeFileSync(path.join(options.destHome, 'data', 'voice-assignments.json'), `${JSON.stringify(voices, null, 2)}\n`, { mode: 0o600 });
-  return { restoredOwnerDb, voices: voices.length };
+  const dataDir = path.join(options.destHome, 'data');
+  mkdirSync(options.destHome, { recursive: true });
+  if (existsSync(dataDir) && lstatSync(dataDir).isSymbolicLink()) throw new Error(`Refusing to write through a symlink at ${dataDir}.`);
+  mkdirSync(dataDir, { recursive: true });
+  if (lstatSync(dataDir).isSymbolicLink()) throw new Error(`Refusing to write through a symlink at ${dataDir}.`);
+  const owner = payloads.get('payload/owner.sqlite');
+  if (owner) writeRegular(path.join(dataDir, 'owner.sqlite'), owner);
+  const voiceBytes = payloads.get('payload/voice-assignments.json');
+  if (!voiceBytes) throw new Error('The bundle has no voice assignments.');
+  const voices = JSON.parse(voiceBytes.toString('utf8')) as unknown[];
+  writeRegular(path.join(dataDir, 'voice-assignments.json'), `${JSON.stringify(voices, null, 2)}\n`);
+  return { restoredOwnerDb: Boolean(owner), voices: voices.length };
 }

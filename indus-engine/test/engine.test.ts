@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
@@ -71,12 +71,35 @@ it('exports an offline bundle and restores voice map plus owner memory', async (
   await expect(importBundle({ bundle: dest, destHome: path.join(root, 'home-2') })).rejects.toThrow(/Checksum mismatch/);
 });
 
-it('refuses recordings, weights, and production paths', async () => {
+it('refuses recordings, weights, symlink destinations, and unlisted databases', async () => {
   expect(() => assertPortableFile('note.wav')).toThrow(/Refusing/);
   expect(() => assertPortableFile('weights.gguf')).toThrow(/Refusing/);
   const root = mkdtempSync(path.join(tmpdir(), 'indus-refuse-'));
-  const db = path.join(root, 'survey-response.sqlite');
-  writeFileSync(db, 'raw');
-  await expect(exportBundle({ dest: path.join(root, 'out'), ownerDb: db })).rejects.toThrow(/Refusing/);
+  const survey = path.join(root, 'survey-response.sqlite');
+  writeFileSync(survey, 'raw');
+  await expect(exportBundle({ dest: path.join(root, 'out'), ownerDb: survey })).rejects.toThrow(/Refusing/);
   await expect(importBundle({ bundle: root, destHome: '/opt/indus/data' })).rejects.toThrow(/Production/);
+  const hardware = readEngineHardware({ platform: 'linux', arch: 'x64', nvidiaPresent: false, availKb: 1, storageFreeBytes: 1 });
+  const prod = path.join(root, 'production');
+  const link = path.join(root, 'link-home');
+  mkdirSync(prod);
+  symlinkSync(prod, link);
+  const plain = path.join(root, 'plain');
+  await exportBundle({ dest: plain, sourceCommit: 'abc', hardware });
+  await expect(importBundle({ bundle: plain, destHome: link, productionRoots: [prod] })).rejects.toThrow(/Production/);
+  const secret = path.join(root, 'secret-db');
+  writeFileSync(secret, 'injected');
+  const planted = path.join(plain, 'payload', 'owner.sqlite');
+  symlinkSync(secret, planted);
+  const home = path.join(root, 'restored');
+  const restored = await importBundle({ bundle: plain, destHome: home });
+  expect(restored.restoredOwnerDb).toBe(false);
+  expect(() => readFileSync(path.join(home, 'data', 'owner.sqlite'))).toThrow();
+  const owned = path.join(root, 'owned');
+  const db = path.join(root, 'owner.sqlite');
+  writeFileSync(db, 'ciphertext-not-a-recording');
+  await exportBundle({ dest: owned, ownerDb: db, sourceCommit: 'abc', hardware });
+  unlinkSync(path.join(owned, 'payload', 'owner.sqlite'));
+  symlinkSync(secret, path.join(owned, 'payload', 'owner.sqlite'));
+  await expect(importBundle({ bundle: owned, destHome: path.join(root, 'owned-home') })).rejects.toThrow(/regular file/);
 });
