@@ -1,6 +1,7 @@
-import { createBotService, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
+import path from 'node:path';
+import { allowedFromCatalog, catalogMenu, createBotService, ensureRoleToken, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
 import { commanderPage } from './page';
-import { preparePlan } from './plan';
+import { preparePlan, queueWithoutMission } from './plan';
 
 const svc = createBotService({
   id: 'commander',
@@ -74,13 +75,15 @@ async function run(ctx: TaskContext): Promise<TaskResult> {
 }
 
 async function plan(ctx: TaskContext): Promise<TaskResult> {
-  const headers = { authorization: `Bearer ${ctx.db ? process.env.INDUS_BOT_TOKEN || 'dev-bot-token' : ''}` };
+  const hubToken = ensureRoleToken(process.env.INDUS_SHARED_DIR || path.join(process.cwd(), 'data', 'shared'), 'commander', process.env.INDUS_COMMANDER_TOKEN, process.env.INDUS_BOT_TOKEN || '');
+  const hubHeaders = { authorization: `Bearer ${hubToken}`, 'x-indus-bot': 'commander' };
+  const botHeaders = { authorization: `Bearer ${process.env.INDUS_BOT_TOKEN || ''}` };
   const hub = process.env.HUB_URL || 'http://127.0.0.1:41731';
   const scheduler = process.env.SCHEDULER_URL || 'http://127.0.0.1:41748';
   note(ctx.db, 'Reading the fleet and the goals.');
   let paused = false;
   try {
-    const state = await fetch(new URL('/api/internal/state', scheduler), { headers, signal: AbortSignal.timeout(3000) });
+    const state = await fetch(new URL('/api/internal/state', scheduler), { headers: botHeaders, signal: AbortSignal.timeout(3000) });
     if (state.ok) paused = Boolean((await state.json() as { paused?: boolean }).paused);
   } catch { /* first boot */ }
   if (paused) {
@@ -89,14 +92,14 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   }
   let fleet: { id: string; name: string; base_url: string }[] = [];
   try {
-    const response = await fetch(new URL('/api/internal/fleet', hub), { headers, signal: AbortSignal.timeout(3000) });
+    const response = await fetch(new URL('/api/internal/fleet', hub), { headers: hubHeaders, signal: AbortSignal.timeout(3000) });
     if (response.ok) fleet = ((await response.json()) as { bots: typeof fleet }).bots;
   } catch { /* empty fleet */ }
   const known = fleet.map((bot) => bot.id);
   const snapshots = [];
   for (const bot of fleet.slice(0, 20)) {
     try {
-      const response = await fetch(new URL('/api/internal/state', bot.base_url), { headers, signal: AbortSignal.timeout(2500) });
+      const response = await fetch(new URL('/api/internal/state', bot.base_url), { headers: botHeaders, signal: AbortSignal.timeout(2500) });
       if (response.ok) {
         const state = await response.json() as { lastSummary?: string; pendingApprovals?: number; status?: string };
         snapshots.push(`${bot.id}: ${state.status || 'idle'}, pending ${state.pendingApprovals || 0}, ${state.lastSummary || 'no result'}`);
@@ -104,32 +107,46 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
     } catch { snapshots.push(`${bot.id}: unreachable`); }
   }
   note(ctx.db, snapshots.join(' | ') || 'No bots have registered yet.');
+  let events = 'none';
+  try {
+    const response = await fetch(new URL('/api/internal/events', hub), { headers: hubHeaders, signal: AbortSignal.timeout(3000) });
+    if (response.ok) {
+      const trace = await response.json() as { events?: { name: string; bot_id: string }[] };
+      const lines = (trace.events || []).map((event) => `${event.bot_id} announced ${event.name}`);
+      if (lines.length) events = lines.join('\n');
+    }
+  } catch { /* the hub may not have an event yet */ }
+  const menuBots = known.length ? known : ['monitor', 'inquiries', 'reports'];
   const goals = String(ctx.settings.goals || '');
   let parsed: unknown = {};
   try {
+    const memories = ctx.recall ? await ctx.recall(goals || 'fleet goals') : [];
+    const memoryLines = memories.map((item) => `${item.source}: ${item.title} — ${item.body}`).join('\n');
     const reply = await ctx.llm(
-      'You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason}. Tasks may only be internal checks, drafts, renders, audits, and digests. Never choose publish, send, deploy, approve, or restore.',
-      `Goals:\n${goals}\n\nFleet:\n${snapshots.join('\n')}\n\nWrite the daily plan.`,
+      `You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason, dependsOn}. dependsOn is an array of earlier action indexes. You may only propose tasks from this menu:\n${catalogMenu(menuBots)}\nA task that is not on the menu is rejected. Never say that mail, a post, a deploy, a restore, or a log review has already happened. Never choose publish, send, deploy, approve, or restore.`,
+      `Goals:\n${goals.slice(0, 500)}\n\nFleet:\n${snapshots.join('\n').slice(0, 800)}\n\nRecent events:\n${events.slice(0, 400)}\n\nRemembered notes:\n${(memoryLines || 'none').slice(0, 600)}\n\nWrite the daily plan.`,
+      'plan',
     );
     parsed = extractJson(reply.text);
     note(ctx.db, `Model answered in ${reply.durationMs} ms.`);
   } catch (error) {
     note(ctx.db, `Model unavailable (${error instanceof Error ? error.message : error}). Using the standing checks.`);
   }
-  const prepared = preparePlan(parsed, known.length ? known : ['monitor', 'inquiries', 'reports']);
+  const prepared = preparePlan(parsed, menuBots, allowedFromCatalog(menuBots));
   note(ctx.db, prepared.reasoning);
   let queued = 0;
-  for (const action of prepared.accepted) {
-    if (action.botId === 'commander') continue;
-    const response = await fetch(new URL('/api/internal/jobs', scheduler), {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ botId: action.botId, task: action.task, group: action.task === 'render' ? 'video' : 'llm', payload: action.payload || {}, runAt: new Date().toISOString() }),
-    }).catch(() => null);
-    if (response?.ok) {
-      queued += 1;
-      note(ctx.db, `Queued ${action.botId} ${action.task}: ${action.reason}`);
-    } else note(ctx.db, `Could not queue ${action.botId}. It may not have registered.`);
+  const mission = await fetch(new URL('/api/internal/missions', hub), {
+    method: 'POST',
+    headers: { ...hubHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Daily plan', actor: 'commander', actions: prepared.accepted.filter((action) => action.botId !== 'commander'), depth: 0, model: '', durationMs: 0 }),
+    signal: AbortSignal.timeout(4000),
+  }).catch(() => null);
+  if (mission?.ok) {
+    const body = await mission.json() as { workflowId?: number; queued?: number };
+    queued = Number(body.queued ?? prepared.accepted.length);
+    note(ctx.db, `Mission ${body.workflowId ?? ''} queued ${queued} task${queued === 1 ? '' : 's'}.`);
+  } else if (!queueWithoutMission(mission ? mission.status : null)) {
+    note(ctx.db, `The hub did not accept the plan (${mission ? mission.status : 'no response'}). Nothing was sent to the scheduler.`);
   }
   ctx.db.prepare(`INSERT INTO decisions (at, reasoning, actions_json, rejected_json) VALUES (?, ?, ?, ?)`)
     .run(new Date().toISOString(), prepared.reasoning, JSON.stringify(prepared.accepted), JSON.stringify(prepared.rejected));

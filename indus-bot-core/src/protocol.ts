@@ -67,6 +67,7 @@ export type PlanAction = {
   task: string;
   reason: string;
   payload?: Record<string, unknown>;
+  dependsOn?: number[];
 };
 
 const BLOCKED_TASKS = new Set([
@@ -99,7 +100,8 @@ export function sanitizePlan(
       rejected.push({ action, reason: `Payload key ${badKey} is not allowed on an automatic task.` });
       continue;
     }
-    accepted.push({ botId, task, reason: String(action.reason || 'No reason given.'), payload });
+    const dependsOn = Array.isArray(action.dependsOn) ? action.dependsOn.filter((step) => Number.isInteger(step) && step >= 0).slice(0, 8) : undefined;
+    accepted.push({ botId, task, reason: String(action.reason || 'No reason given.'), payload, ...(dependsOn?.length ? { dependsOn } : {}) });
   }
   return { accepted, rejected };
 }

@@ -10,8 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@indus/bot-core": "file:../indus-bot-core",
-    "mongodb": "^6.15.0"
+    "@indus/bot-core": "file:../indus-bot-core"
   },
   "devDependencies": {
     "tsx": "^4.19.3",

@@ -4,11 +4,11 @@ import path from 'node:path';
 const root = '/workspace';
 const pkgs = [
   ['indus-ops', '@indus/ops', 41731, 'Hub dashboard and the only login.', []],
-  ['indus-scheduler-bot', '@indus/scheduler-bot', 41748, 'Single clock for every bot.', []],
+  ['indus-scheduler-bot', '@indus/scheduler-bot', 41748, 'Single clock for every bot.', ['better-sqlite3']],
   ['indus-commander-bot', '@indus/commander-bot', 41749, 'Morning planner. It cannot approve public work.', []],
   ['indus-monitor-bot', '@indus/monitor-bot', 41741, 'Uptime, TLS, and host health.', []],
   ['indus-seo-bot', '@indus/seo-bot', 41742, 'Sitemaps, metadata, IndexNow, and draft briefs.', ['cheerio']],
-  ['indus-mailforge-bot', '@indus/mailforge-bot', 41743, 'MailForge stats, list cleaning, campaign drafts.', ['mongodb']],
+  ['indus-mailforge-bot', '@indus/mailforge-bot', 41743, 'MailForge stats, list cleaning, campaign drafts.', []],
   ['indus-inquiries-bot', '@indus/inquiries-bot', 41744, 'IMAP and contact-form drafts. Sends only after approval.', ['imapflow', 'mailparser']],
   ['indus-leads-bot', '@indus/leads-bot', 41745, 'Public job leads and proposal drafts.', []],
   ['indus-reports-bot', '@indus/reports-bot', 41746, 'Daily digest across the fleet.', []],
@@ -30,7 +30,7 @@ for (const [folder, name, port, blurb, extras] of pkgs) {
   mkdirSync(path.join(dir, 'deploy'), { recursive: true });
   const deps = {
     '@indus/bot-core': 'file:../indus-bot-core',
-    ...Object.fromEntries(extras.map((dep) => [dep, dep === 'cheerio' ? '^1.0.0' : dep === 'mongodb' ? '^6.15.0' : dep === 'imapflow' ? '^1.0.184' : '^3.7.2'])),
+    ...Object.fromEntries(extras.map((dep) => [dep, dep === 'cheerio' ? '^1.0.0' : dep === 'better-sqlite3' ? '^11.9.1' : dep === 'mongodb' ? '^6.15.0' : dep === 'imapflow' ? '^1.0.184' : '^3.7.2'])),
   };
   writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
     name,

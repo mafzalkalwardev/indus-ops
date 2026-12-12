@@ -60,17 +60,21 @@ function release(db: Database.Database, holder: string): void {
   db.prepare('DELETE FROM llm_lock WHERE id = 1 AND holder = ?').run(holder);
 }
 
-export async function completeLlm(config: LlmConfig, messages: LlmMessage[]): Promise<LlmResult> {
+export function tokenBudget(role: 'light' | 'plan'): number {
+  return role === 'plan' ? 320 : 160;
+}
+
+export async function completeLlm(config: LlmConfig, messages: LlmMessage[], options?: { numThread?: number; numCtx?: number; numPredict?: number }): Promise<LlmResult> {
   const started = Date.now();
   const text = config.provider === 'mock'
     ? mockText(messages)
     : config.provider === 'openai-compatible'
       ? await openAiText(config, messages)
-      : await ollamaText(config, messages);
+      : await ollamaText(config, messages, options);
   return { text, model: config.provider === 'mock' ? 'mock' : config.model, durationMs: Date.now() - started };
 }
 
-export async function llmHealth(config: LlmConfig): Promise<{ ok: boolean; detail?: string }> {
+export async function llmHealth(config: LlmConfig): Promise<{ ok: boolean; detail: string | null }> {
   if (config.provider === 'mock') return { ok: true, detail: 'Mock model. No tokens, no network.' };
   if (config.provider === 'openai-compatible') return { ok: true, detail: 'Checked on the next completion.' };
   try {
@@ -80,7 +84,7 @@ export async function llmHealth(config: LlmConfig): Promise<{ ok: boolean; detai
     const names = (data.models || []).map((model) => model.name);
     const present = names.some((name) => name === config.model || name.startsWith(`${config.model}:`));
     return present
-      ? { ok: true }
+      ? { ok: true, detail: null }
       : { ok: false, detail: `Pull it with: ollama pull ${config.model}` };
   } catch (error) {
     return { ok: false, detail: error instanceof Error ? error.message : 'Ollama is not reachable.' };
@@ -135,7 +139,10 @@ function mockText(messages: LlmMessage[]): string {
   });
 }
 
-async function ollamaText(config: LlmConfig, messages: LlmMessage[]): Promise<string> {
+async function ollamaText(config: LlmConfig, messages: LlmMessage[], options?: { numThread?: number; numCtx?: number; numPredict?: number }): Promise<string> {
+  const tuning: Record<string, number> = { temperature: 0.4, num_predict: options?.numPredict && options.numPredict > 0 ? options.numPredict : 192 };
+  if (options?.numThread) tuning.num_thread = options.numThread;
+  if (options?.numCtx) tuning.num_ctx = options.numCtx;
   const response = await fetch(new URL('/api/chat', config.baseUrl), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -143,7 +150,7 @@ async function ollamaText(config: LlmConfig, messages: LlmMessage[]): Promise<st
       model: config.model,
       messages,
       stream: false,
-      options: { temperature: 0.4, num_predict: 700 },
+      options: tuning,
     }),
     signal: AbortSignal.timeout(config.timeoutMs),
   });

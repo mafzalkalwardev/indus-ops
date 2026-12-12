@@ -80,13 +80,7 @@ sudo bash deploy/install-vps.sh
 
 The script installs Ollama and the model, creates the `indus` user, writes `/opt/indus/.env`, and enables one systemd unit per service.
 
-Upgrades:
-
-```bash
-sudo rsync -a --exclude node_modules --exclude data --exclude .env ./ /opt/indus/
-sudo -u indus bash -lc 'cd /opt/indus && npm install'
-sudo systemctl restart 'indus-*'
-```
+Upgrades use `deploy/release-rc1.sh`. Do not rsync the tree with an unanchored `--exclude shared` or `--exclude data`. Those filters also skip directories inside installed packages, including `nodemailer/lib/shared`. The current procedure is `docs/V2_0_0_RC5.md`.
 
 Backups:
 

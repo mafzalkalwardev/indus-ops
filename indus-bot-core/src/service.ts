@@ -1,12 +1,17 @@
 import { mkdirSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express, { type Express, type Request, type Response } from 'express';
 import Database from 'better-sqlite3';
-import { decryptString, encryptString, loadKey, safeEqual, verifySso, type SsoUser } from './crypto';
+import { decryptString, encryptString, ensureRoleToken, loadKey, safeEqual, verifySso, type SsoUser } from './crypto';
 import { llmConfig, loopbackHost, smtpConfig, type LlmConfig, type SmtpConfig } from './env';
 import { bearer } from './http';
-import { completeLlm, llmHealth, withLlmLock } from './llm';
+import { completeLlm, llmHealth, tokenBudget, withLlmLock } from './llm';
 import type { FieldSpec } from './protocol';
+import { catalogFor } from './catalog';
+import { cachedCompletion, contextBudget, fitContext, kvCacheMode, llamaCppBody, selectBackend, storeCompletion, threadBudget } from './inference';
+import { chooseModel, parseInstalled } from './models';
+import { deliverOutbox, saveOutbox } from './outbox';
 import { renderBotPage } from './ui';
 
 export type { FieldSpec };
@@ -35,12 +40,14 @@ export type TaskContext = {
   dryRun: boolean;
   settings: Record<string, unknown>;
   log: (level: 'info' | 'warn' | 'error', message: string) => void;
-  llm: (system: string, user: string) => Promise<{ text: string; model: string; durationMs: number }>;
+  llm: (system: string, user: string, role?: 'light' | 'plan') => Promise<{ text: string; model: string; durationMs: number }>;
+  recall?: (query: string) => Promise<{ title: string; body: string; source: string }[]>;
   propose: (draft: Proposal) => number;
   fetch: typeof fetch;
   now: Date;
   db: Sql;
   dataDir: string;
+  emit?: (name: string, payload?: Record<string, unknown>) => Promise<void>;
 };
 
 export type TaskResult = { summary: string; details?: unknown };
@@ -151,7 +158,12 @@ export function createBotService(opts: BotOptions) {
 
   const key = loadKey(env.INDUS_ENCRYPTION_KEY || env.SETTINGS_ENCRYPTION_KEY, sharedDir);
   const secretFields = opts.secretFields || [];
-  const token = env.INDUS_BOT_TOKEN || 'dev-bot-token';
+  const fleetToken = env.INDUS_BOT_TOKEN || 'dev-bot-token';
+  const hubToken = opts.id === 'scheduler'
+    ? ensureRoleToken(sharedDir, 'scheduler', env.INDUS_SCHEDULER_TOKEN, fleetToken)
+    : (opts.id === 'commander' || opts.id === 'hub')
+      ? ensureRoleToken(sharedDir, 'commander', env.INDUS_COMMANDER_TOKEN, fleetToken)
+      : fleetToken;
   const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
   const host = loopbackHost(env.HOST);
   const port = Number(env.PORT || opts.defaultPort);
@@ -262,15 +274,84 @@ export function createBotService(opts: BotOptions) {
       dryRun: job.dry_run === 1,
       settings: readSettings(),
       log: (level, message) => log(job.id, level, message),
-      llm: async (system, user) => withLlmLock(sharedDir, `${opts.id}:${process.pid}`, llm().timeoutMs, () => completeLlm(llm(), [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ])),
+      llm: async (system, user, role) => withLlmLock(sharedDir, `${opts.id}:${process.pid}`, llm().timeoutMs, async () => {
+        const config = llm();
+        let model = config.model;
+        if (role === 'plan') {
+          let installed: string[] = [];
+          try {
+            const tags = await fetchImpl(new URL('/api/tags', config.baseUrl), { signal: AbortSignal.timeout(2000) });
+            if (tags.ok) installed = parseInstalled(await tags.json());
+          } catch { /* discovery stays empty and the light model is used */ }
+          model = chooseModel(env, installed, 'plan').model;
+        }
+        const backend = selectBackend(env);
+        const threads = env.INDUS_INFERENCE_THREADS ? threadBudget(os.cpus().length, env) : undefined;
+        const ctxTokens = env.INDUS_CONTEXT_TOKENS ? contextBudget(null, env) : undefined;
+        const fitted = fitContext([
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ], (ctxTokens || 8192) * 4);
+        const cachePrompt = `${system}\n${user}`;
+        if (env.INDUS_SEMANTIC_CACHE === '1') {
+          const hit = cachedCompletion(opts.id, model, cachePrompt);
+          if (hit) return { text: hit, model: `${model} (cached)`, durationMs: 0 };
+        }
+        if (backend.backend === 'llama.cpp' && env.LLAMA_CPP_URL) {
+          try {
+            const started = Date.now();
+            const kv = kvCacheMode('llama.cpp', env);
+            const response = await fetchImpl(env.LLAMA_CPP_URL, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(llamaCppBody(fitted.messages, model, kv === 'unsupported' ? 'q8_0' : kv, threads || threadBudget(os.cpus().length, env))),
+              signal: AbortSignal.timeout(config.timeoutMs),
+            });
+            if (!response.ok) throw new Error(`llama.cpp returned ${response.status}.`);
+            const data = await response.json() as { choices?: { message?: { content?: string } }[] };
+            const text = data.choices?.[0]?.message?.content?.trim();
+            if (!text) throw new Error('llama.cpp returned an empty reply.');
+            if (env.INDUS_SEMANTIC_CACHE === '1') storeCompletion(opts.id, model, cachePrompt, text);
+            return { text, model, durationMs: Date.now() - started };
+          } catch { /* Ollama remains the fallback. */ }
+        }
+        const result = await completeLlm({ ...config, model }, fitted.messages, { numThread: threads, numCtx: ctxTokens, numPredict: tokenBudget(role === 'plan' ? 'plan' : 'light') });
+        if (env.INDUS_SEMANTIC_CACHE === '1') storeCompletion(opts.id, model, cachePrompt, result.text);
+        return result;
+      }),
+      recall: async (query) => {
+        if (!env.HUB_URL || !env.INDUS_BOT_TOKEN) return [];
+        const response = await fetchImpl(new URL(`/api/internal/memory/search?q=${encodeURIComponent(query.slice(0, 200))}&reader=${opts.id}`, env.HUB_URL), {
+          headers: { authorization: `Bearer ${hubToken}`, 'x-indus-bot': opts.id },
+          signal: AbortSignal.timeout(2000),
+        }).catch(() => null);
+        if (!response?.ok) return [];
+        const body = await response.json() as { memories?: { title?: string; body?: string; source?: string }[] };
+        return (body.memories || []).slice(0, 5).map((item) => ({ title: String(item.title || ''), body: String(item.body || ''), source: String(item.source || '') }));
+      },
       propose,
       fetch: fetchImpl,
       now: new Date(),
       db,
       dataDir,
+      emit: async (name, extra) => {
+        if (job.dry_run) {
+          log(job.id, 'info', `Dry run. ${name} was not announced.`);
+          return;
+        }
+        const saved = saveOutbox(db, opts.id, name, extra || {});
+        if (saved.status === 'rejected') {
+          log(job.id, 'warn', `Event ${name} was refused: ${saved.error || 'invalid event'}`);
+          return;
+        }
+        if (saved.status === 'duplicate') {
+          log(job.id, 'info', `Event ${name} is already waiting in the outbox.`);
+          return;
+        }
+        const delivered = await deliverOutbox(db, env, opts.id, fetchImpl);
+        if (delivered.failed) log(job.id, 'warn', `Event ${name} is saved and will be retried. ${delivered.error || ''}`.trim());
+        else if (delivered.pending) log(job.id, 'warn', `Event ${name} reached the hub, and dispatch is still pending.`);
+      },
     };
     try {
       log(job.id, 'info', `Started ${task}${job.dry_run ? ' (dry run)' : ''}.`);
@@ -362,7 +443,7 @@ export function createBotService(opts: BotOptions) {
 
   const internal = express.Router();
   internal.use((req, res, next) => {
-    if (!safeEqual(bearer(req.get('authorization')), token)) {
+    if (!safeEqual(bearer(req.get('authorization')), fleetToken)) {
       res.status(401).json({ error: 'Missing bot token.' });
       return;
     }
@@ -447,12 +528,18 @@ export function createBotService(opts: BotOptions) {
   let timer: NodeJS.Timeout | null = null;
 
   async function announce() {
+    const delivered = await deliverOutbox(db, env, opts.id, fetchImpl).catch((error: unknown) => {
+      log(null, 'warn', `Event outbox could not be delivered. ${error instanceof Error ? error.message : error}`);
+      return { sent: 0, failed: 1 };
+    });
+    if (delivered.failed) log(null, 'warn', `Event outbox still has ${delivered.failed} event${delivered.failed === 1 ? '' : 's'} to send.`);
     const base = `http://127.0.0.1:${port}`;
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const hubHeaders = { authorization: `Bearer ${hubToken}`, 'content-type': 'application/json', 'x-indus-bot': opts.id };
+    const fleetHeaders = { authorization: `Bearer ${fleetToken}`, 'content-type': 'application/json', 'x-indus-bot': opts.id };
     if (env.HUB_URL) {
       await fetch(new URL('/api/internal/register', env.HUB_URL), {
         method: 'POST',
-        headers,
+        headers: hubHeaders,
         body: JSON.stringify({
           id: opts.id,
           name: opts.name,
@@ -461,6 +548,7 @@ export function createBotService(opts: BotOptions) {
           version: opts.version || '1.0.0',
           capabilities: opts.capabilities,
           accent: opts.accent,
+          tasks: catalogFor(opts.id),
         }),
         signal: AbortSignal.timeout(4000),
       }).catch(() => undefined);
@@ -468,7 +556,7 @@ export function createBotService(opts: BotOptions) {
     if (env.SCHEDULER_URL && opts.desired?.length) {
       await fetch(new URL('/api/internal/desired', env.SCHEDULER_URL), {
         method: 'PUT',
-        headers,
+        headers: fleetHeaders,
         body: JSON.stringify({ botId: opts.id, baseUrl: base, jobs: opts.desired }),
         signal: AbortSignal.timeout(4000),
       }).catch(() => undefined);
