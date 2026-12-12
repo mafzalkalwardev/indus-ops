@@ -104,6 +104,25 @@ export function hubPage(): string {
     .fleet-empty { grid-column:1/-1; color:var(--muted); }
     @media(max-width:1050px){ .fleet-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     @media(max-width:400px){ .fleet-kpi { padding:12px; } .fleet-kpi strong { font-size:24px; } }
+    .agent-stage { position:relative; display:grid; place-items:center; height:150px; overflow:hidden; border-radius:10px; background:radial-gradient(ellipse at 50% 55%,#244252 0%,#101925 65%); }
+    .agent-stage::before { content:""; position:absolute; inset:0; background:linear-gradient(#8bd9cc0b 1px,transparent 1px),linear-gradient(90deg,#8bd9cc0b 1px,transparent 1px); background-size:24px 24px; }
+    .agent-avatar { width:108px; height:108px; position:relative; color:#8bd9cc; }
+    .agent-avatar svg { width:100%; height:100%; overflow:visible; }
+    .agent-stage.offline .agent-avatar,.agent-stage.quiet .agent-avatar { color:#687789; opacity:.65; }
+    .agent-stage.running .agent-avatar { animation:agent-float 2s ease-in-out infinite; color:#7ee0ff; }
+    .agent-stage.running .orbit-ring { transform-origin:60px 60px; animation:agent-orbit 3s linear infinite; }
+    .agent-stage.running .agent-eye { animation:agent-eye 1.4s ease-in-out infinite alternate; }
+    .agent-stage.online .agent-eye { animation:agent-blink 6s infinite; }
+    .agent-stage.running::after { content:""; position:absolute; left:0; right:0; height:1px; background:#7ee0ff80; animation:agent-scan 2.4s linear infinite; }
+    .agent-stage-label { position:absolute; bottom:8px; left:10px; font:10px/1.4 ui-monospace,monospace; letter-spacing:.1em; color:var(--muted); }
+    .agent-stage.running .agent-stage-label { color:#7ee0ff; }
+    .agent-stage.offline { background:#101925; }
+    @keyframes agent-float { 50% { transform:translateY(-5px); } }
+    @keyframes agent-orbit { to { transform:rotate(360deg); } }
+    @keyframes agent-eye { to { opacity:.35; } }
+    @keyframes agent-blink { 0%,46%,50%,100% { opacity:1; } 48% { opacity:.15; } }
+    @keyframes agent-scan { from { top:0; } to { top:100%; } }
+    @media(prefers-reduced-motion:reduce){ .agent-stage *, .agent-stage::after { animation:none!important; } }
   </style>
 </head>
 <body>
@@ -141,10 +160,15 @@ export function hubPage(): string {
       if (bot.status === 'running') return { text:'Running now…', idle:false };
       return { text:'No run yet.', idle:true };
     }
+    function avatar(bot,s){
+      const mode = s.cls || 'online';
+      const commander = String(bot.id).toLowerCase().includes('commander');
+      return '<div class="agent-stage '+mode+'" aria-hidden="true"><div class="agent-avatar"><svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="60" cy="60" r="52" stroke="currentColor" opacity=".16"/><circle class="orbit-ring" cx="60" cy="60" r="48" stroke="currentColor" stroke-dasharray="22 12 4 12" opacity=".55"/><path d="M60 20V31 M53 20H67" stroke="currentColor" stroke-width="2"/><rect x="28" y="34" width="64" height="48" rx="15" fill="#101925" stroke="currentColor" stroke-width="2"/><rect x="36" y="43" width="48" height="25" rx="8" fill="currentColor" opacity=".12"/><rect class="agent-eye" x="43" y="49" width="11" height="8" rx="3" fill="currentColor"/><rect class="agent-eye" x="66" y="49" width="11" height="8" rx="3" fill="currentColor"/><path d="M52 72H68 M45 83L38 94H82L75 83 M20 48V67 M100 48V67" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'+(commander?'<path d="M60 8L64 14L60 20L56 14Z" fill="currentColor"/>':'')+'</svg></div><span class="agent-stage-label">'+esc(s.label.toUpperCase())+'</span></div>';
+    }
     function card(bot){
       const s = stateOf(bot), r = resultOf(bot), pend = Number(bot.pendingApprovals || 0);
       return '<article class="bot'+(pend?' attn':'')+'"><div class="bot-head"><span class="agent-monogram" aria-hidden="true">'+esc(String(bot.name||bot.id).slice(0,2).toUpperCase())+'</span><span class="pill '+s.cls+'">'+s.label+'</span></div>'
-        + '<h2>'+esc(bot.name)+'</h2><p class="desc">'+esc(bot.description)+'</p>'
+        + avatar(bot,s) + '<h2>'+esc(bot.name)+'</h2><p class="desc">'+esc(bot.description)+'</p>'
         + '<p class="result'+(r.idle?' idle':'')+'">'+esc(r.text)+'</p>'
         + '<div class="bot-foot">'+(pend ? '<a class="pend" href="#inbox" data-go="inbox">'+pend+' pending · review</a>' : '<span class="sub">Pending 0</span>')
         + '<a class="btn ghost" href="/bots/'+esc(bot.id)+'/">Open '+esc(bot.name)+' →</a></div></article>';
