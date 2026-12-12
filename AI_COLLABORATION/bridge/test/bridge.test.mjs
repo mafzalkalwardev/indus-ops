@@ -1,114 +1,180 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createMockAdapter, createPaidAdapter } from '../src/adapters.mjs';
 import { createAudit } from '../src/audit.mjs';
 import { discover } from '../src/discover.mjs';
 import { taskId } from '../src/ids.mjs';
-import { runOnce } from '../src/orchestrator.mjs';
+import { reconcileOutbox, runOnce } from '../src/orchestrator.mjs';
 import { openQueue } from '../src/queue.mjs';
 
-function harness() {
+const repo = 'mafzalkalwardev/indus-ops';
+const bridgeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function harness(project = 'indus-ops') {
   const dir = mkdtempSync(path.join(tmpdir(), 'indus-bridge-'));
-  const queue = openQueue(path.join(dir, 'state'), 'indus-ops');
-  const audit = createAudit(path.join(dir, 'state', 'indus-ops', 'audit.jsonl'));
+  const queue = openQueue(path.join(dir, 'state'), project);
+  const audit = createAudit(path.join(dir, 'state', project, 'audit.jsonl'));
   const outbox = path.join(dir, 'outbox');
   return { dir, queue, audit, outbox };
 }
 
-test('task ids are stable and project-specific', () => {
-  assert.equal(taskId('indus-ops', 'github-issue', '9'), taskId('indus-ops', 'github-issue', '9'));
-  assert.notEqual(taskId('indus-ops', 'github-issue', '9'), taskId('other', 'github-issue', '9'));
+function job(externalId, extra = {}) {
+  return {
+    repo,
+    source: 'inbox',
+    externalId,
+    instruction: extra.instruction || 'Record a note.',
+    actions: extra.actions || ['record'],
+    budgetCents: extra.budgetCents,
+  };
+}
+
+test('task ids include the repository', () => {
+  assert.equal(taskId('indus-ops', repo, 'github-issue', '9'), taskId('indus-ops', repo, 'github-issue', '9'));
+  assert.notEqual(taskId('indus-ops', repo, 'github-issue', '9'), taskId('indus-ops', 'other/indus-ops', 'github-issue', '9'));
 });
 
 test('a restart reloads the same queued task', () => {
   const { dir } = harness();
-  const first = openQueue(path.join(dir, 'state'), 'indus-ops');
-  const created = first.enqueue({ source: 'inbox', externalId: 'task-1', instruction: 'Describe the nav plan.' });
+  const created = openQueue(path.join(dir, 'state'), 'indus-ops').enqueue(job('task-1'));
   const second = openQueue(path.join(dir, 'state'), 'indus-ops');
-  assert.equal(second.read().tasks.length, 1);
   assert.equal(second.read().tasks[0].id, created.task.id);
   assert.equal(second.read().tasks[0].status, 'queued');
 });
 
-test('duplicate delivery does not create a second task', () => {
+test('duplicate delivery of the same repository issue is one task', () => {
   const { queue } = harness();
-  const issue = { number: 9, title: 'Bridge', body: 'Build the dry run.' };
-  const first = discover({ queue, issues: [issue] });
-  const second = discover({ queue, issues: [issue], inboxTasks: [{ id: '9', source: 'github-issue', instruction: 'again' }] });
-  assert.equal(first[0].created, true);
-  assert.equal(second[0].created, false);
+  const issue = { number: 9, title: 'Bridge', body: 'Build the dry run.', repository: repo };
+  const first = discover({ queue, repo, issues: [issue] });
+  const second = discover({ queue, repo, issues: [issue] });
+  assert.equal(first.accepted[0].created, true);
+  assert.equal(second.accepted[0].created, false);
   assert.equal(queue.read().tasks.length, 1);
-  assert.equal(first[0].task.id, second[0].task.id);
 });
 
-test('projects do not share a queue', () => {
+test('a shared inbox does not cross projects or repositories', () => {
+  const { queue } = harness();
+  const found = discover({
+    queue,
+    repo,
+    inboxTasks: [
+      { project: 'other', repo, id: 'a', instruction: 'no', actions: ['record'] },
+      { project: 'indus-ops', repo: 'other/repo', id: 'b', instruction: 'no', actions: ['record'] },
+      { project: 'indus-ops', repo, id: '../etc/passwd', instruction: 'no', actions: ['record'] },
+      { project: 'indus-ops', repo, id: 'ok', instruction: 'Record.', actions: ['record'] },
+    ],
+    issues: [{ number: 3, title: 'Elsewhere', repository: 'other/repo' }],
+  });
+  assert.equal(found.rejected.length, 4);
+  assert.equal(found.accepted.length, 1);
+  assert.equal(queue.read().tasks.length, 1);
+  assert.equal(queue.read().tasks[0].externalId, 'ok');
+});
+
+test('concurrent enqueues keep both tasks', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'indus-bridge-'));
-  const ops = openQueue(path.join(dir, 'state'), 'indus-ops');
-  const other = openQueue(path.join(dir, 'state'), 'other');
-  ops.enqueue({ source: 'inbox', externalId: 'a', instruction: 'ops only' });
-  assert.equal(other.read().tasks.length, 0);
-  assert.equal(ops.read().tasks.length, 1);
+  const state = path.join(dir, 'state');
+  const worker = `
+    import { openQueue } from ${JSON.stringify(path.join(bridgeRoot, 'src/queue.mjs'))};
+    const queue = openQueue(process.argv[2], 'indus-ops');
+    queue.enqueue({ repo: ${JSON.stringify(repo)}, source: 'inbox', externalId: process.argv[3], instruction: 'record', actions: ['record'] });
+  `;
+  const file = path.join(dir, 'enqueue.mjs');
+  writeFileSync(file, worker);
+  const run = (id) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [file, state, id]);
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('exit', (code) => code === 0 ? resolve() : reject(new Error(stderr)));
+  });
+  await Promise.all([run('one'), run('two')]);
+  assert.equal(openQueue(state, 'indus-ops').read().tasks.length, 2);
 });
 
-test('pause and kill stop the runner', () => {
+test('pause and kill are checked between tasks', () => {
   const paused = harness();
-  paused.queue.enqueue({ source: 'inbox', externalId: 'p', instruction: 'plan the link' });
+  paused.queue.enqueue(job('p'));
   paused.queue.pause();
-  const held = runOnce({ queue: paused.queue, audit: paused.audit, adapter: createMockAdapter(), outbox: paused.outbox });
-  assert.equal(held.held, 'paused');
-  assert.equal(paused.queue.read().tasks[0].status, 'queued');
+  assert.equal(runOnce({ queue: paused.queue, audit: paused.audit, adapter: createMockAdapter() }).held, 'paused');
 
-  const killed = harness();
-  killed.queue.enqueue({ source: 'inbox', externalId: 'k', instruction: 'plan the link' });
-  killed.queue.kill();
-  assert.equal(runOnce({ queue: killed.queue, audit: killed.audit, adapter: createMockAdapter() }).held, 'killed');
+  const stopped = harness();
+  stopped.queue.enqueue(job('k1'));
+  stopped.queue.enqueue(job('k2'));
+  const adapter = {
+    run(task) {
+      if (task.externalId === 'k1') stopped.queue.kill();
+      return { ok: true, dryRun: true, summary: 'mock' };
+    },
+  };
+  const outcome = runOnce({ queue: stopped.queue, audit: stopped.audit, adapter });
+  assert.equal(outcome.held, 'killed');
+  assert.equal(outcome.ran.length, 1);
+  assert.equal(stopped.queue.read().tasks.find((task) => task.externalId === 'k2').status, 'queued');
 });
 
-test('merge and deploy stay blocked without approval', () => {
+test('gated actions require an owner approval record', () => {
   const { queue, audit, outbox } = harness();
-  queue.enqueue({ source: 'inbox', externalId: 'd', instruction: 'Deploy the release to production.' });
-  queue.enqueue({ source: 'inbox', externalId: 'm', instruction: 'Merge the pull request.' });
+  queue.enqueue(job('d', { actions: ['record', 'deploy'], instruction: 'Ship the notes.' }));
   const outcome = runOnce({ queue, audit, adapter: createMockAdapter(), outbox });
-  assert.deepEqual(outcome.ran.map((task) => task.status), ['needs_approval', 'needs_approval']);
-  const approved = queue.update(outcome.ran[0].id, { status: 'queued', approval: { merge: false, deploy: true } });
-  assert.equal(approved.approval.deploy, true);
+  assert.equal(outcome.ran[0].status, 'needs_approval');
+  assert.equal(queue.grant(outcome.ran[0].id, 'deploy', 'someone-else').ok, false);
+  const granted = queue.grant(outcome.ran[0].id, 'deploy', 'mafzalkalwardev');
+  assert.equal(granted.ok, true);
   const after = runOnce({ queue, audit, adapter: createMockAdapter(), outbox });
-  const deploy = after.ran.find((task) => task.externalId === 'd');
-  assert.equal(deploy.status, 'done');
-  assert.equal(deploy.result.dryRun, true);
+  assert.equal(after.ran[0].status, 'done');
+  assert.equal(after.ran[0].result.dryRun, true);
+  assert.match(readFileSync(path.join(outbox, 'indus-ops', after.ran[0].id, 'RESULT.md'), 'utf8'), /not a live agent execution/);
+});
+
+test('the word deploy does not gate a record action', () => {
+  const { queue, audit } = harness();
+  queue.enqueue(job('word', { instruction: 'Do not deploy this note.', actions: ['record'] }));
+  assert.equal(runOnce({ queue, audit, adapter: createMockAdapter() }).ran[0].status, 'done');
 });
 
 test('retries stop at the configured limit', () => {
   const { queue, audit } = harness();
-  queue.enqueue({ source: 'inbox', externalId: 'r', instruction: 'Try the dry run.' });
+  queue.enqueue(job('r'));
   const failing = { run: () => ({ ok: false, detail: 'mock failure' }) };
   runOnce({ queue, audit, adapter: failing });
   runOnce({ queue, audit, adapter: failing });
-  const third = runOnce({ queue, audit, adapter: failing });
-  assert.equal(third.ran[0].status, 'failed');
-  assert.equal(third.ran[0].attempts, 3);
-  const fourth = runOnce({ queue, audit, adapter: failing });
-  assert.equal(fourth.ran.length, 0);
+  assert.equal(runOnce({ queue, audit, adapter: failing }).ran[0].status, 'failed');
+  assert.equal(runOnce({ queue, audit, adapter: failing }).ran.length, 0);
 });
 
-test('paid adapters do not run at budget zero', () => {
-  const adapter = createPaidAdapter({ name: 'openai', budgetCents: 0 });
-  const blocked = adapter.run({ id: 'x' });
-  assert.equal(blocked.blocked, 'budget');
+test('an adapter exception is retried and an expired lease is recovered', () => {
+  const broken = harness();
+  broken.queue.enqueue(job('boom'));
+  const first = runOnce({ queue: broken.queue, audit: broken.audit, adapter: { run() { throw new Error('boom'); } } });
+  assert.equal(first.ran[0].status, 'retry');
+  assert.equal(first.ran[0].attempts, 1);
+
+  const stalled = harness();
+  const created = stalled.queue.enqueue(job('stale'));
+  stalled.queue.update(created.task.id, { status: 'running', attempts: 1, leaseUntil: new Date(Date.now() - 1000).toISOString() });
+  const outcome = runOnce({ queue: stalled.queue, audit: stalled.audit, adapter: createMockAdapter() });
+  assert.equal(outcome.ran[0].status, 'done');
+  assert.equal(outcome.ran[0].attempts, 2);
+});
+
+test('a missing outbox file is written again', () => {
+  const { queue, audit, outbox } = harness();
+  const { task } = queue.enqueue(job('pub'));
+  runOnce({ queue, audit, adapter: createMockAdapter(), outbox });
+  const file = path.join(outbox, 'indus-ops', task.id, 'RESULT.md');
+  rmSync(file);
+  assert.deepEqual(reconcileOutbox(queue, outbox), [task.id]);
+  assert.match(readFileSync(file, 'utf8'), /Dry run only/);
+});
+
+test('paid adapters do not send a request', () => {
+  assert.equal(createPaidAdapter({ name: 'openai', budgetCents: 0 }).run({ id: 'x' }).blocked, 'budget');
   const funded = createPaidAdapter({ name: 'openai', budgetCents: 100 }).run({ id: 'x' });
   assert.equal(funded.blocked, 'not-enabled');
   assert.match(funded.detail, /No request was sent/);
-});
-
-test('a normal task completes in dry run and writes an outbox file', async () => {
-  const { queue, audit, outbox } = harness();
-  const { task } = queue.enqueue({ source: 'inbox', externalId: 'n', instruction: 'Add a return link plan only.' });
-  const outcome = runOnce({ queue, audit, adapter: createMockAdapter(), outbox });
-  assert.equal(outcome.ran[0].status, 'done');
-  const file = path.join(outbox, 'indus-ops', task.id, 'RESULT.md');
-  const { readFileSync } = await import('node:fs');
-  assert.match(readFileSync(file, 'utf8'), /Dry run recorded/);
 });

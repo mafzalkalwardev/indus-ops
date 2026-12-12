@@ -1,7 +1,44 @@
-import { approvalGranted, gatedAction } from './policy.mjs';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { LEASE_MS, checkActions } from './policy.mjs';
 import { writeResult } from './transport.mjs';
 
-export function runOnce({ queue, audit, adapter, outbox }) {
+function publish(outbox, task) {
+  if (outbox && task) writeResult(outbox, task);
+}
+
+export function recoverLeases(queue, now = new Date()) {
+  const recovered = [];
+  for (const task of queue.read().tasks) {
+    if (task.status !== 'running') continue;
+    if (task.leaseUntil && task.leaseUntil > now.toISOString()) continue;
+    const status = task.attempts >= task.maxAttempts ? 'failed' : 'retry';
+    recovered.push(queue.update(task.id, {
+      status,
+      leaseUntil: null,
+      result: { summary: 'Lease expired before the adapter finished.' },
+    }));
+  }
+  return recovered;
+}
+
+export function reconcileOutbox(queue, outbox) {
+  if (!outbox) return [];
+  const rewritten = [];
+  for (const task of queue.read().tasks) {
+    if (!['done', 'failed', 'needs_approval'].includes(task.status)) continue;
+    const file = path.join(outbox, task.project, task.id, 'RESULT.md');
+    if (!existsSync(file)) {
+      writeResult(outbox, task);
+      rewritten.push(task.id);
+    }
+  }
+  return rewritten;
+}
+
+export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
+  recoverLeases(queue, now);
+  reconcileOutbox(queue, outbox);
   const state = queue.read();
   if (state.killed) {
     audit.append({ type: 'killed', project: queue.project });
@@ -12,33 +49,43 @@ export function runOnce({ queue, audit, adapter, outbox }) {
     return { ran: [], held: 'paused' };
   }
   const ran = [];
-  for (const task of state.tasks) {
+  for (const task of queue.read().tasks) {
+    const fresh = queue.read();
+    if (fresh.killed || fresh.paused) {
+      audit.append({ type: fresh.killed ? 'killed' : 'paused', project: queue.project, between: task.id });
+      return { ran, held: fresh.killed ? 'killed' : 'paused' };
+    }
     if (task.status !== 'queued' && task.status !== 'retry') continue;
-    const gate = gatedAction(task.instruction);
-    if (gate && !approvalGranted(task, gate)) {
+    const gate = checkActions(task.actions, task.approvals, task.id);
+    if (!gate.ok) {
       const updated = queue.update(task.id, {
         status: 'needs_approval',
-        result: { summary: `${gate} stays blocked until an approval record sets ${gate} to true.` },
+        result: { summary: gate.error || `Blocked until the owner approves: ${gate.blocked.join(', ')}.` },
       });
-      audit.append({ type: 'needs_approval', project: queue.project, taskId: task.id, action: gate });
-      if (outbox) writeResult(outbox, updated);
+      audit.append({ type: 'needs_approval', project: queue.project, taskId: task.id, blocked: gate.blocked || [] });
+      publish(outbox, updated);
       ran.push(updated);
       continue;
     }
     if (task.attempts >= task.maxAttempts) {
-      const updated = queue.update(task.id, { status: 'failed', result: { summary: 'Retry limit reached.' } });
+      const updated = queue.update(task.id, { status: 'failed', leaseUntil: null, result: { summary: 'Retry limit reached.' } });
       audit.append({ type: 'failed', project: queue.project, taskId: task.id });
-      if (outbox) writeResult(outbox, updated);
+      publish(outbox, updated);
       ran.push(updated);
       continue;
     }
     const attempt = task.attempts + 1;
-    queue.update(task.id, { status: 'running', attempts: attempt });
-    const result = adapter.run({ ...task, attempts: attempt });
+    queue.update(task.id, { status: 'running', attempts: attempt, leaseUntil: new Date(now.getTime() + LEASE_MS).toISOString() });
+    let result;
+    try {
+      result = adapter.run({ ...task, attempts: attempt });
+    } catch (error) {
+      result = { ok: false, detail: error instanceof Error ? error.message : 'adapter failed' };
+    }
     const status = result.ok ? 'done' : (attempt >= task.maxAttempts ? 'failed' : 'retry');
-    const updated = queue.update(task.id, { status, result });
+    const updated = queue.update(task.id, { status, leaseUntil: null, result });
     audit.append({ type: status, project: queue.project, taskId: task.id, attempt, blocked: result.blocked || null });
-    if (outbox) writeResult(outbox, updated);
+    publish(outbox, updated);
     ran.push(updated);
   }
   return { ran, held: null };

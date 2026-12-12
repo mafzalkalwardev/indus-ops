@@ -22,10 +22,15 @@ State is `AI_COLLABORATION/bridge/state/<project>/queue.json`. That directory is
 
 ## What is blocked
 
-- `deploy` or `merge` in the instruction sets the task to `needs_approval`. The queue stores `approval.deploy` and `approval.merge`, both false. Nothing is merged and nothing is deployed.
-- After an approval flag is set to true, a later dry run only records that the mock adapter saw the task. v1 still has no deploy or merge command.
-- Paid adapters (`openai` in particular) refuse when `budgetCents` is 0, the default. A higher budget still returns `not-enabled` and sends no request.
-- `pause` skips the runner. `kill` skips it until the queue file is replaced. Each project has its own queue file.
+Actions are an explicit list. `record` is the only dry-run action. `merge` and `deploy` are gated. Any other name is rejected. The instruction text is not scanned for those words.
+
+A gated action runs only after `queue.grant(taskId, action, 'mafzalkalwardev')`. Another owner cannot grant it. The grant is stored on the task as an approval record. The dry run then still uses the mock adapter. It does not merge and it does not deploy.
+
+Paid adapters refuse at 0 cents. A higher budget still returns `not-enabled` and sends no request. A mock `done` result is not a live Cursor or OpenAI execution.
+
+`pause` and `kill` are read again before every task. A kill during one task leaves the later tasks queued. Each project has its own queue file. Discovery drops tasks whose project or repository does not match, and ids that contain a slash or `..`.
+
+Queue updates take an exclusive directory lock and replace `queue.json` by rename. A task left `running` after a crash is retried when its lease time has passed, up to 3 attempts. A terminal task with a missing outbox file is written again on the next run.
 
 Retries stop after 3 failed attempts.
 
