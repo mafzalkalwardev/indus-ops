@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export SCRIPT_DIR="${ROOT}/deploy"
 # shellcheck disable=SC1091
 source <(sed -n '/^refuse_symlink_parent()/,/^}/p; /^replace_file()/,/^}/p; /^replace_tree()/,/^}/p' "${ROOT}/deploy/release-rc1.sh")
 

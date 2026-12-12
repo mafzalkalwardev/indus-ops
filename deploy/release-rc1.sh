@@ -3,6 +3,8 @@
 # Does not edit nginx, does not download a model, and does not delete data, .env, or shared/.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 DEST="${INDUS_DEST:-/opt/indus}"
 SRC="${INDUS_SRC:-}"
 BACKUP_ROOT="${INDUS_BACKUP_ROOT:-/var/backups/indus-ops}"
@@ -145,10 +147,6 @@ copy_node_modules() {
   done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
   while IFS= read -r rel; do
     [[ -n "${rel}" ]] || continue
-    rm -rf "${to}/${rel}"
-  done < <(cd "${to}" && find . \( -type d -o -type l \) -name node_modules -prune -printf '%P\n')
-  while IFS= read -r rel; do
-    [[ -n "${rel}" ]] || continue
     parent="${to}"
     local IFS=/
     read -ra parts <<< "${rel}"
@@ -156,29 +154,20 @@ copy_node_modules() {
     local i
     for ((i = 0; i < ${#parts[@]} - 1; i++)); do
       part="${parts[$i]}"
-      parent="${parent}/${part}"
-      if [[ -L "${parent}" ]]; then
-        echo "Refusing to copy through a symlink at ${parent}." >&2
+      if [[ -L "${parent}/${part}" ]]; then
+        echo "Refusing to copy through a symlink at ${parent}/${part}." >&2
         rm -rf "${scratch}"
         return 1
       fi
-      if [[ ! -d "${parent}" ]]; then
-        mkdir "${parent}" || { rm -rf "${scratch}"; return 1; }
+      if [[ ! -d "${parent}/${part}" ]]; then
+        mkdir "${parent}/${part}" || { rm -rf "${scratch}"; return 1; }
       fi
+      parent="${parent}/${part}"
     done
-    dest="${parent}/${parts[-1]}"
-    ok=0
-    for attempt in 1 2 3 4 5 6 7 8; do
-      if [[ -e "${dest}" || -L "${dest}" ]]; then
-        rm -rf "${dest}"
-      fi
-      if mv -T "${scratch}/${rel}" "${dest}"; then
-        ok=1
-        break
-      fi
-    done
-    if [[ "${ok}" -ne 1 || -L "${dest}" || ! -d "${dest}" ]]; then
-      echo "Could not place ${dest} without following a symlink." >&2
+    # Open the parent directory itself. A symlink swapped in for that parent
+    # fails the open instead of receiving the root rm or mv.
+    if ! python3 "${SCRIPT_DIR}/place-nofollow.py" "${parent}" "${parts[-1]}" "${scratch}/${rel}"; then
+      echo "Could not place ${rel} without following a symlink." >&2
       rm -rf "${scratch}"
       return 1
     fi
@@ -347,23 +336,25 @@ replace_file() {
     echo "Refusing to restore ${src} because it is not a regular file." >&2
     return 1
   fi
-  stage="$(mktemp)"
-  cp -a "${src}" "${stage}"
-  for attempt in 1 2 3 4 5 6 7 8; do
-    if [[ -L "${dest}" || -e "${dest}" ]]; then
-      rm -f "${dest}"
-    fi
-    if mv -T "${stage}" "${dest}"; then
-      if [[ -L "${dest}" || ! -f "${dest}" ]]; then
-        echo "Refusing a symlink at ${dest}." >&2
-        return 1
-      fi
-      return 0
-    fi
-  done
-  rm -f "${stage}"
-  echo "Could not place ${dest} without following a symlink." >&2
-  return 1
+  stage="$(mktemp)" || return 1
+  if ! cp -a "${src}" "${stage}"; then
+    rm -f "${stage}"
+    return 1
+  fi
+  if [[ -s "${src}" && ! -s "${stage}" ]]; then
+    rm -f "${stage}"
+    echo "Refusing to replace ${dest} with an empty copy." >&2
+    return 1
+  fi
+  if ! python3 "${SCRIPT_DIR}/place-nofollow.py" "$(dirname "${dest}")" "$(basename "${dest}")" "${stage}"; then
+    rm -f "${stage}"
+    echo "Could not place ${dest} without following a symlink." >&2
+    return 1
+  fi
+  if [[ -L "${dest}" || ! -f "${dest}" ]]; then
+    echo "Refusing a symlink at ${dest}." >&2
+    return 1
+  fi
 }
 
 replace_tree() {
@@ -373,28 +364,26 @@ replace_tree() {
     echo "Refusing to restore ${src} because it is not a real directory." >&2
     return 1
   fi
-  stage="$(mktemp -d)"
-  cp -a "${src}" "${stage}/tree"
-  for attempt in 1 2 3 4 5 6 7 8; do
-    if [[ -L "${dest}" ]]; then
-      rm -f "${dest}"
-    elif [[ -d "${dest}" ]]; then
-      rm -rf "${dest}"
-    elif [[ -e "${dest}" ]]; then
-      rm -f "${dest}"
-    fi
-    if mv -T "${stage}/tree" "${dest}"; then
-      rm -rf "${stage}"
-      if [[ -L "${dest}" || ! -d "${dest}" ]]; then
-        echo "Refusing a symlink at ${dest}." >&2
-        return 1
-      fi
-      return 0
-    fi
-  done
+  stage="$(mktemp -d)" || return 1
+  if ! cp -a "${src}" "${stage}/tree"; then
+    rm -rf "${stage}"
+    return 1
+  fi
+  if [[ ! -d "${stage}/tree" ]]; then
+    rm -rf "${stage}"
+    echo "Refusing to replace ${dest} before the copy exists." >&2
+    return 1
+  fi
+  if ! python3 "${SCRIPT_DIR}/place-nofollow.py" "$(dirname "${dest}")" "$(basename "${dest}")" "${stage}/tree"; then
+    rm -rf "${stage}"
+    echo "Could not place ${dest} without following a symlink." >&2
+    return 1
+  fi
   rm -rf "${stage}"
-  echo "Could not place ${dest} without following a symlink." >&2
-  return 1
+  if [[ -L "${dest}" || ! -d "${dest}" ]]; then
+    echo "Refusing a symlink at ${dest}." >&2
+    return 1
+  fi
 }
 
 restore_code() {

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export SCRIPT_DIR="${ROOT}/deploy"
 grep -F -q 'mv -T' "${ROOT}/deploy/release-rc1.sh"
 # shellcheck disable=SC1091
 source <(sed -n '/^copy_node_modules()/,/^}/p' "${ROOT}/deploy/release-rc1.sh")
