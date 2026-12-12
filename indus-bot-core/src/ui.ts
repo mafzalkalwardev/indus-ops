@@ -121,12 +121,29 @@ export function renderBotPage(input: {
       *, *::before, *::after { animation:none !important; transition:none !important; }
       #fx { display:none; }
     }
+    /* Unified command-center navigation; no external assets. */
+    :root { --bg:#0b111b; --card:#141e2c; --ink:#edf3fa; --muted:#a4b3c6; --line:#29394d; }
+    body { font-family:"Segoe UI",system-ui,sans-serif; }
+    h1,h2,.metric b,.mark { font-family:inherit; }
+    h1 { font-weight:650; } h2 { font-weight:600; }
+    #fx { opacity:.15; }
+    .wrap { max-width:1600px; margin:auto; }
+    .ops-nav { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 22px; background:#0b111b; border-bottom:1px solid var(--line); }
+    .ops-nav a { color:var(--ink); text-decoration:none; padding:8px 12px; border-radius:8px; font-size:13px; }
+    .ops-nav a:hover,.ops-nav a:focus-visible { background:var(--card); outline:2px solid var(--accent); outline-offset:2px; }
+    .ops-nav .home { color:#a9e8df; font-weight:650; border:1px solid #32665f; margin-right:auto; }
+    article,.metric { background:var(--card); border-radius:12px; }
+    article:hover,.metric:hover { transform:none; }
+    button { border-radius:8px; }
+    textarea,input[type=text],input[type=number],input[type=password] { background:var(--bg); }
+    section[id],article[id] { scroll-margin-top:120px; }
+    @media(max-width:560px){ .ops-nav { padding:8px 14px; } .ops-nav .home { flex-basis:100%; } .ops-nav a { padding:6px 8px; } }
   </style>
 </head>
 <body>
   <canvas id="fx" aria-hidden="true"></canvas>
   <div class="wrap">
-  <header>
+  <nav class="ops-nav" aria-label="Agent navigation">\n    <a class="home" href="/">← Back to INDUS Ops</a>\n    <a href="#metrics">Overview</a><a href="#agent-queue">Queue</a><a href="#agent-approvals">Approvals</a><a href="#agent-logs">Logs</a><a href="#agent-settings">Settings</a>\n  </nav>\n  <header>
     <div>
       <div class="mark">INDUS · ${escapeHtml(input.id)}</div>
       <h1>${escapeHtml(input.name)}</h1>
@@ -138,7 +155,7 @@ export function renderBotPage(input: {
   <main>
     <section class="metrics" id="metrics"></section>
     <section class="grid">
-      <article data-reveal style="--i:4">
+      <article id="agent-queue" data-reveal style="--i:4">
         <h2>Queue</h2>
         <div class="row">
           <button id="run" type="button">Run now</button>
@@ -146,17 +163,17 @@ export function renderBotPage(input: {
         </div>
         <div id="jobs"></div>
       </article>
-      <article data-reveal style="--i:5">
+      <article id="agent-approvals" data-reveal style="--i:5">
         <h2>Approvals <span class="count" id="acount"></span></h2>
         <p class="sub">Nothing here is sent, posted, or deployed until you approve it on this screen or in the hub.</p>
         <div id="approvals"></div>
       </article>
     </section>
-    <article data-reveal style="--i:6">
+    <article id="agent-logs" data-reveal style="--i:6">
       <h2>Logs</h2>
       <div class="logs" id="logs" aria-live="off"><p class="empty">Waiting for the first line.</p></div>
     </article>
-    <article data-reveal style="--i:7">
+    <article id="agent-settings" data-reveal style="--i:7">
       <h2>Settings</h2>
       <form id="settings"></form>
     </article>
