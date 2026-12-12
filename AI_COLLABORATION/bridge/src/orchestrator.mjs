@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { LEASE_MS, checkActions } from './policy.mjs';
-import { writeResult } from './transport.mjs';
+import { resultBody, writeResult } from './transport.mjs';
 
 function publish(outbox, task) {
   if (outbox && task) writeResult(outbox, task);
@@ -9,15 +9,16 @@ function publish(outbox, task) {
 
 export function recoverLeases(queue, now = new Date(), outbox) {
   const recovered = [];
+  const nowIso = now.toISOString();
   for (const task of queue.read().tasks) {
     if (task.status !== 'running') continue;
-    if (task.leaseUntil && task.leaseUntil > now.toISOString()) continue;
+    if (task.leaseUntil && task.leaseUntil > nowIso) continue;
     const status = task.attempts >= task.maxAttempts ? 'failed' : 'retry';
-    const updated = queue.update(task.id, {
+    const updated = queue.recover(task.id, task.attempts, task.leaseUntil, nowIso, {
       status,
-      leaseUntil: null,
       result: { summary: 'Lease expired before the adapter finished.' },
     });
+    if (!updated) continue;
     publish(outbox, updated);
     recovered.push(updated);
   }
@@ -30,7 +31,7 @@ export function reconcileOutbox(queue, outbox) {
   for (const task of queue.read().tasks) {
     if (!['done', 'failed', 'needs_approval'].includes(task.status)) continue;
     const file = path.join(outbox, task.project, task.id, 'RESULT.md');
-    if (!existsSync(file)) {
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== resultBody(task)) {
       writeResult(outbox, task);
       rewritten.push(task.id);
     }
@@ -83,13 +84,25 @@ export function runOnce({ queue, audit, adapter, outbox, now = new Date() }) {
       continue;
     }
     const claimed = queue.claim(task.id, task.status, task.attempts, new Date(Date.now() + LEASE_MS).toISOString());
-    if (!claimed) continue;
+    if (!claimed) {
+      const after = queue.read();
+      if (after.killed || after.paused) {
+        audit.append({ type: after.killed ? 'killed' : 'paused', project: queue.project, between: task.id });
+        return { ran, held: after.killed ? 'killed' : 'paused' };
+      }
+      continue;
+    }
     const attempt = claimed.attempts;
+    const live = (claimed.actions || []).some((action) => action === 'merge' || action === 'deploy');
     let result;
-    try {
-      result = adapter.run(claimed);
-    } catch (error) {
-      result = { ok: false, detail: error instanceof Error ? error.message : 'adapter failed' };
+    if (live) {
+      result = { ok: true, dryRun: true, summary: 'The owner name is not an authenticated approval. Merge and deploy stayed off.' };
+    } else {
+      try {
+        result = adapter.run(claimed);
+      } catch (error) {
+        result = { ok: false, detail: error instanceof Error ? error.message : 'adapter failed' };
+      }
     }
     const status = result.ok ? 'done' : (attempt >= task.maxAttempts ? 'failed' : 'retry');
     const updated = queue.finish(task.id, attempt, { status, result });

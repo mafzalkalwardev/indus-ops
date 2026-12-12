@@ -117,6 +117,7 @@ export function openQueue(dir, project) {
     },
     claim(id, fromStatus, fromAttempts, leaseUntil) {
       return change((state) => {
+        if (state.paused || state.killed) return null;
         const task = state.tasks.find((item) => item.id === id);
         if (!task || task.status !== fromStatus || task.attempts !== fromAttempts) return null;
         if (fromStatus !== 'queued' && fromStatus !== 'retry') return null;
@@ -124,6 +125,15 @@ export function openQueue(dir, project) {
         task.attempts = fromAttempts + 1;
         task.leaseUntil = leaseUntil;
         task.updatedAt = new Date().toISOString();
+        return task;
+      });
+    },
+    recover(id, fromAttempts, fromLease, nowIso, patch) {
+      return change((state) => {
+        const task = state.tasks.find((item) => item.id === id);
+        if (!task || task.status !== 'running' || task.attempts !== fromAttempts || task.leaseUntil !== fromLease) return null;
+        if (task.leaseUntil && task.leaseUntil > nowIso) return null;
+        Object.assign(task, patch, { leaseUntil: null, updatedAt: new Date().toISOString() });
         return task;
       });
     },

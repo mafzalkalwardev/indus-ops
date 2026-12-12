@@ -126,9 +126,12 @@ test('gated actions require an owner approval record', () => {
   assert.equal(queue.grant(outcome.ran[0].id, 'deploy', 'someone-else').ok, false);
   const granted = queue.grant(outcome.ran[0].id, 'deploy', 'mafzalkalwardev');
   assert.equal(granted.ok, true);
-  const after = runOnce({ queue, audit, adapter: createMockAdapter(), outbox });
+  const adapter = createMockAdapter();
+  const after = runOnce({ queue, audit, adapter, outbox });
   assert.equal(after.ran[0].status, 'done');
   assert.equal(after.ran[0].result.dryRun, true);
+  assert.equal(adapter.calls.length, 0);
+  assert.match(after.ran[0].result.summary, /not an authenticated approval/);
   assert.match(readFileSync(path.join(outbox, 'indus-ops', after.ran[0].id, 'RESULT.md'), 'utf8'), /not a live agent execution/);
 });
 
@@ -203,6 +206,36 @@ test('a stale queue lock does not block the next enqueue', () => {
   writeFileSync(path.join(lock, 'owner'), '999999 1\n');
   const created = queue.enqueue(job('after-lock'));
   assert.equal(created.created, true);
+});
+
+test('a stale outbox report is replaced with the terminal result', () => {
+  const { queue, outbox } = harness();
+  const { task } = queue.enqueue(job('stale'));
+  queue.update(task.id, { status: 'needs_approval', attempts: 0, result: { summary: 'waiting' } });
+  writeResult(outbox, queue.read().tasks[0]);
+  queue.update(task.id, { status: 'failed', attempts: 3, result: { summary: 'Retry limit reached.' } });
+  assert.deepEqual(reconcileOutbox(queue, outbox), [task.id]);
+  const body = readFileSync(path.join(outbox, 'indus-ops', task.id, 'RESULT.md'), 'utf8');
+  assert.match(body, /Status: failed/);
+  assert.doesNotMatch(body, /Status: needs_approval/);
+});
+
+test('recovery does not overwrite a task that already finished', () => {
+  const { queue } = harness();
+  const { task } = queue.enqueue(job('race'));
+  const lease = new Date(Date.now() - 1000).toISOString();
+  const claimed = queue.claim(task.id, 'queued', 0, lease);
+  assert.equal(queue.finish(task.id, claimed.attempts, { status: 'done', result: { summary: 'finished first' } }).status, 'done');
+  assert.equal(queue.recover(task.id, claimed.attempts, lease, new Date().toISOString(), { status: 'retry', result: { summary: 'late' } }), null);
+  assert.equal(queue.read().tasks[0].status, 'done');
+});
+
+test('claim waits while the queue is paused', () => {
+  const { queue } = harness();
+  const { task } = queue.enqueue(job('held'));
+  queue.pause();
+  assert.equal(queue.claim(task.id, 'queued', 0, new Date(Date.now() + 60_000).toISOString()), null);
+  assert.equal(queue.read().tasks[0].status, 'queued');
 });
 
 test('a second claim does not take a running task', () => {
