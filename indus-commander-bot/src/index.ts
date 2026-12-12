@@ -140,8 +140,10 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   }).catch(() => null);
   if (mission?.ok) {
     const body = await mission.json() as { workflowId?: number; queued?: number };
-    queued = Number(body.queued || prepared.accepted.length);
+    queued = Number(body.queued ?? prepared.accepted.length);
     note(ctx.db, `Mission ${body.workflowId ?? ''} queued ${queued} task${queued === 1 ? '' : 's'}.`);
+  } else if (mission && mission.status < 500) {
+    note(ctx.db, `The hub refused the plan (${mission.status}). Nothing was sent to the scheduler.`);
   } else {
     for (const action of prepared.accepted) {
       if (action.botId === 'commander') continue;
