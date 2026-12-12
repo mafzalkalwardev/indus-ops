@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { allowedFromCatalog, catalogMenu, reactionsFor } from '../src/catalog';
+import { allowedFromCatalog, catalogFor, catalogMenu, eventIdFor, reactionsFor, screenEvent } from '../src/catalog';
 
 it('hides public work from the menu the commander may order', () => {
   const allowed = allowedFromCatalog(['monitor', 'inquiries', 'security']);
@@ -14,4 +14,20 @@ it('turns a disk event into a read-only workflow', () => {
   expect(plan?.workflow).toBe('disk-pressure');
   expect(plan?.steps.map((step) => `${step.botId}:${step.task}`)).toEqual(['security:audit', 'backup:drill']);
   expect(reactionsFor('publish.now')).toBeNull();
+  expect(reactionsFor('inquiry.received')?.steps.some((step) => step.task === 'digest')).toBe(false);
+  expect(catalogFor('reports').find((item) => item.task === 'digest')?.risk).toBe('external');
+});
+
+it('keeps only the fields an event is allowed to carry', () => {
+  const now = new Date('2026-12-11T12:00:00.000Z');
+  const screened = screenEvent({ name: 'disk.high', botId: 'monitor', payload: { disk: 91.24, token: 'secret' }, now });
+  expect(screened.ok).toBe(true);
+  if (!screened.ok) return;
+  expect(screened.payload).toEqual({ disk: 91.2 });
+  expect(screenEvent({ name: 'disk.high', botId: 'leads', payload: { disk: 91 }, now }).ok).toBe(false);
+  expect(screenEvent({ name: 'publish.now', botId: 'monitor', payload: {}, now }).status).toBe(400);
+  const again = eventIdFor('monitor', 'disk.high', { disk: 91.2 }, now);
+  expect(screened.eventId).toBe(again);
+  const later = screenEvent({ name: 'disk.high', botId: 'monitor', payload: { disk: 91.24 }, eventId: 'not-the-real-id', now });
+  expect(later.ok && later.eventId).toBe(again);
 });

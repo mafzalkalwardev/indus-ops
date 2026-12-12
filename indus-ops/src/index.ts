@@ -12,7 +12,7 @@ import {
   signSso,
   verifyPassword,
 } from '@indus/bot-core';
-import { recordEvent, recentTrace, saveTasks } from './orchestration';
+import { acceptEvent, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, type JobPoster } from './orchestration';
 import { hubPage } from './page';
 
 const env = process.env;
@@ -177,27 +177,77 @@ app.post('/api/internal/register', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/internal/events', async (req, res) => {
-  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
-  const name = String(req.body?.name || '');
-  const botId = String(req.body?.botId || '');
-  if (!/^[a-z0-9._-]{1,64}$/.test(name) || !/^[a-z0-9-]{1,40}$/.test(botId)) return res.status(400).json({ error: 'Event needs a name and a bot id.' });
-  const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload as Record<string, unknown> : {};
-  const result = recordEvent(db, { name, botId, payload });
-  const scheduler = db.prepare(`SELECT base_url FROM registry WHERE id = 'scheduler'`).get() as { base_url: string } | undefined;
-  let queued = 0;
-  if (scheduler) {
-    for (const action of result.actions) {
-      const response = await fetch(new URL('/api/internal/jobs', scheduler.base_url), {
+function jobPoster(baseUrl: string): JobPoster {
+  return async (job) => {
+    try {
+      const response = await fetch(new URL('/api/internal/jobs', baseUrl), {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ botId: action.botId, task: action.task, group: action.task === 'render' ? 'video' : 'llm', payload: {}, runAt: new Date().toISOString() }),
+        body: JSON.stringify({
+          botId: job.botId,
+          task: job.task,
+          group: job.task === 'render' ? 'video' : 'llm',
+          payload: job.payload,
+          runAt: new Date().toISOString(),
+          idempotencyKey: job.idempotencyKey,
+        }),
         signal: AbortSignal.timeout(3000),
-      }).catch(() => null);
-      if (response?.ok) queued += 1;
+      });
+      const body = await response.json().catch(() => ({})) as { id?: number; error?: string };
+      if (!response.ok || typeof body.id !== 'number') return { ok: false, error: body.error || `Scheduler answered HTTP ${response.status}.` };
+      return { ok: true, jobId: body.id };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
+  };
+}
+
+async function schedulerGate(): Promise<{ baseUrl: string | null; paused: boolean; available: boolean }> {
+  const scheduler = db.prepare(`SELECT base_url FROM registry WHERE id = 'scheduler'`).get() as { base_url: string } | undefined;
+  if (!scheduler) return { baseUrl: null, paused: false, available: false };
+  try {
+    const response = await fetch(new URL('/api/internal/state', scheduler.base_url), {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) return { baseUrl: scheduler.base_url, paused: false, available: false };
+    const body = await response.json() as { paused?: boolean };
+    return { baseUrl: scheduler.base_url, paused: Boolean(body.paused), available: true };
+  } catch {
+    return { baseUrl: scheduler.base_url, paused: false, available: false };
   }
-  res.json({ ok: true, workflowId: result.workflowId, queued });
+}
+
+app.post('/api/internal/events', async (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const gate = await schedulerGate();
+  const result = await acceptEvent(db, {
+    name: String(req.body?.name || ''),
+    botId: String(req.body?.botId || ''),
+    payload: req.body?.payload,
+    dryRun: req.body?.dryRun === true,
+    eventId: req.body?.eventId,
+  }, gate.baseUrl ? jobPoster(gate.baseUrl) : async () => ({ ok: false, error: 'Scheduler is not registered.' }), {
+    paused: gate.paused,
+    schedulerAvailable: gate.available,
+  });
+  if (!result.accepted) return res.status(result.status).json({ error: result.error });
+  res.status(result.status).json({ ok: result.status === 200 || result.status === 201, ...result });
+});
+
+app.post('/api/internal/dispatches/result', (req, res) => {
+  if (!safeEqual(bearer(req.get('authorization')), token)) return res.status(401).json({ error: 'Missing bot token.' });
+  const status = req.body?.status;
+  if (status !== 'done' && status !== 'error' && status !== 'retry') return res.status(400).json({ error: 'Result needs a done, retry, or error status.' });
+  const result = recordDispatchResult(db, {
+    idempotencyKey: String(req.body?.idempotencyKey || ''),
+    jobId: Number(req.body?.jobId || 0) || undefined,
+    status,
+    error: String(req.body?.error || ''),
+    retries: Number(req.body?.retries || 0),
+  });
+  if (!result.ok) return res.status(404).json(result);
+  res.json(result);
 });
 
 app.get('/api/internal/events', (req, res) => {
@@ -324,4 +374,17 @@ app.get('/', (_req, res) => res.type('html').send(hubPage()));
 
 app.listen(port, host, () => {
   console.log(`INDUS Ops hub on http://${host}:${port}`);
+  reclaimDispatches(db);
+  setInterval(() => {
+    void (async () => {
+      const gate = await schedulerGate();
+      const outcome = await recoverOrchestration(db, gate.baseUrl ? jobPoster(gate.baseUrl) : async () => ({ ok: false, error: 'Scheduler is not registered.' }), {
+        paused: gate.paused,
+        schedulerAvailable: gate.available,
+      });
+      if (outcome.failed.length) console.warn(`Orchestration dispatch failed: ${outcome.failed.map((item) => item.error).join('; ')}`);
+    })().catch((error: unknown) => {
+      console.warn(`Orchestration recovery failed: ${error instanceof Error ? error.message : error}`);
+    });
+  }, 30_000).unref?.();
 });
