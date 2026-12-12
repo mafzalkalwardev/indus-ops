@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { allowedFromCatalog } from '@indus/bot-core';
 import { preparePlan } from '../src/plan';
 
 it('drops public work and falls back to checks', () => {
@@ -9,6 +10,16 @@ it('drops public work and falls back to checks', () => {
   }, ['monitor', 'marketing']);
   expect(result.accepted.map((action) => action.task)).toEqual(['check']);
   expect(result.rejected).toHaveLength(1);
+});
+
+it('rejects a task the model invented and keeps the standing checks', () => {
+  const result = preparePlan({
+    reasoning: 'Look at traffic.',
+    actions: [{ botId: 'analytics', task: 'Analyze traffic sources and user behavior', reason: 'learn' }],
+  }, ['analytics', 'monitor'], allowedFromCatalog(['analytics', 'monitor']));
+  expect(result.accepted.map((action) => action.task)).toEqual(['check']);
+  expect(result.rejected).toHaveLength(1);
+  expect(result.reasoning).toContain('standing morning checks');
 });
 
 it('does not call the approval API', () => {

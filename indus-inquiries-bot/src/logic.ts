@@ -38,6 +38,7 @@ export async function run(ctx: TaskContext): Promise<TaskResult> {
     ctx.propose({ type: 'inquiry_reply', title: row.subject || 'Inquiry', summary: draft.summary, body: draft.reply, payload: { to: row.from_email, subject: draft.replySubject } });
     ctx.db.prepare(`UPDATE inbox SET draft_status = 'drafted' WHERE id = ?`).run(row.id);
   }
+  if (!ctx.dryRun && rows.length) await ctx.emit?.('inquiry.received', { count: rows.length });
   return { summary: rows.length ? `Drafted ${rows.length} repl${rows.length === 1 ? 'y' : 'ies'}. None were sent.` : 'No new inquiries.' };
 }
 

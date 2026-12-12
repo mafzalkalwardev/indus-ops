@@ -1,0 +1,328 @@
+import Database from 'better-sqlite3';
+import { catalogFor, reactionsFor, screenEvent } from '@indus/bot-core';
+
+type Sqlite = InstanceType<typeof Database>;
+
+const MAX_DISPATCH_ATTEMPTS = 5;
+
+export function dispatchBackoffMs(attempts: number): number {
+  return [30_000, 120_000, 600_000, 1_800_000][Math.min(Math.max(attempts, 0), 3)];
+}
+
+type DispatchRow = {
+  id: number;
+  event_id: string;
+  workflow_id: number;
+  step_index: number;
+  bot_id: string;
+  task: string;
+  reason: string;
+  idempotency_key: string;
+  status: string;
+  scheduler_job_id: number | null;
+  attempts: number;
+  last_error: string | null;
+};
+
+export type JobPoster = (job: {
+  botId: string;
+  task: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+}) => Promise<{ ok: true; jobId: number } | { ok: false; error: string }>;
+
+export type AcceptResult = {
+  accepted: boolean;
+  status: number;
+  error?: string;
+  duplicate?: boolean;
+  dryRun?: boolean;
+  paused?: boolean;
+  eventId?: string;
+  workflowId?: number | null;
+  queued: number;
+  pending: number;
+  failed: { idempotencyKey: string; error: string }[];
+};
+
+export function ensureOrchestration(db: Sqlite): void {
+  const eventColumns = db.prepare(`PRAGMA table_info(events)`).all() as { name: string }[];
+  if (eventColumns.length && !eventColumns.some((column) => column.name === 'event_id')) {
+    db.exec(`ALTER TABLE events RENAME TO events_legacy;`);
+    const workflowColumns = db.prepare(`PRAGMA table_info(workflows)`).all() as { name: string }[];
+    if (workflowColumns.length && !workflowColumns.some((column) => column.name === 'event_id')) {
+      db.exec(`ALTER TABLE workflows RENAME TO workflows_legacy;`);
+    }
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS events (
+      event_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      bot_id TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workflows (
+      id INTEGER PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      event_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dispatches (
+      id INTEGER PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      workflow_id INTEGER NOT NULL,
+      step_index INTEGER NOT NULL,
+      bot_id TEXT NOT NULL,
+      task TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      scheduler_job_id INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      next_attempt_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS bot_tasks (
+      bot_id TEXT NOT NULL,
+      task TEXT NOT NULL,
+      risk TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      PRIMARY KEY (bot_id, task)
+    );
+  `);
+}
+
+function stamp(now: Date): string {
+  return now.toISOString();
+}
+
+function rollup(db: Sqlite, workflowId: number, now: string): void {
+  const rows = db.prepare(`SELECT status FROM dispatches WHERE workflow_id = ?`).all(workflowId) as { status: string }[];
+  const statuses = rows.map((row) => row.status);
+  let status = 'skipped';
+  if (!statuses.length) status = 'skipped';
+  else if (statuses.every((item) => item === 'done')) status = 'done';
+  else if (statuses.every((item) => item === 'held')) status = 'held';
+  else if (statuses.every((item) => item === 'failed')) status = 'failed';
+  else if (statuses.every((item) => item === 'queued' || item === 'done')) status = 'queued';
+  else if (statuses.some((item) => item === 'failed') && statuses.every((item) => item === 'failed' || item === 'done' || item === 'queued')) status = 'partial';
+  else if (statuses.some((item) => item === 'held')) status = 'held';
+  else status = 'pending';
+  db.prepare(`UPDATE workflows SET status = ?, updated_at = ? WHERE id = ?`).run(status, now, workflowId);
+}
+
+function counts(db: Sqlite, workflowId: number | null): { queued: number; pending: number; failed: { idempotencyKey: string; error: string }[] } {
+  if (!workflowId) return { queued: 0, pending: 0, failed: [] };
+  const rows = db.prepare(`SELECT status, idempotency_key, last_error, attempts FROM dispatches WHERE workflow_id = ?`).all(workflowId) as {
+    status: string; idempotency_key: string; last_error: string | null; attempts: number;
+  }[];
+  return {
+    queued: rows.filter((row) => row.status === 'queued' || row.status === 'done').length,
+    pending: rows.filter((row) => row.status === 'pending' || row.status === 'dispatching' || row.status === 'held').length,
+    failed: rows.filter((row) => row.last_error && row.status !== 'queued' && row.status !== 'done').map((row) => ({
+      idempotencyKey: row.idempotency_key,
+      error: row.last_error || 'Dispatch failed.',
+    })),
+  };
+}
+
+function existingResult(db: Sqlite, eventId: string): AcceptResult {
+  const event = db.prepare(`SELECT status FROM events WHERE event_id = ?`).get(eventId) as { status: string } | undefined;
+  const workflow = db.prepare(`SELECT id, status FROM workflows WHERE event_id = ? ORDER BY id DESC LIMIT 1`).get(eventId) as { id: number; status: string } | undefined;
+  const tally = counts(db, workflow?.id || null);
+  return {
+    accepted: true,
+    status: 200,
+    duplicate: true,
+    dryRun: event?.status === 'dry-run',
+    paused: workflow?.status === 'held',
+    eventId,
+    workflowId: workflow?.id || null,
+    ...tally,
+  };
+}
+
+export async function acceptEvent(
+  db: Sqlite,
+  input: { name: string; botId: string; payload?: unknown; dryRun?: boolean; eventId?: unknown },
+  postJob: JobPoster,
+  options: { paused?: boolean; schedulerAvailable?: boolean; now?: Date } = {},
+): Promise<AcceptResult> {
+  ensureOrchestration(db);
+  const now = options.now || new Date();
+  const screened = screenEvent({ ...input, now });
+  if (!screened.ok) return { accepted: false, status: screened.status, error: screened.error, queued: 0, pending: 0, failed: [] };
+  const prior = db.prepare(`SELECT event_id FROM events WHERE event_id = ?`).get(screened.eventId);
+  if (prior) return existingResult(db, screened.eventId);
+  const created = stamp(now);
+  const plan = reactionsFor(screened.name);
+  const paused = options.paused === true;
+  const schedulerAvailable = options.schedulerAvailable !== false;
+  let workflowId: number | null = null;
+  try {
+    workflowId = db.transaction(() => {
+      db.prepare(`INSERT INTO events (event_id, name, bot_id, payload_json, status, detail, created_at) VALUES (?, ?, ?, ?, ?, '', ?)`)
+        .run(screened.eventId, screened.name, screened.botId, JSON.stringify(screened.payload), screened.dryRun ? 'dry-run' : 'accepted', created);
+      if (screened.dryRun) return null;
+      const id = Number(db.prepare(`INSERT INTO workflows (event_id, name, event_name, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+        .run(screened.eventId, plan?.workflow || screened.name, screened.name, paused ? 'held' : 'pending', created, created).lastInsertRowid);
+      const insert = db.prepare(`INSERT INTO dispatches (event_id, workflow_id, step_index, bot_id, task, reason, idempotency_key, status, attempts, last_error, next_attempt_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`);
+      screened.steps.forEach((step, index) => {
+        insert.run(
+          screened.eventId,
+          id,
+          index,
+          step.botId,
+          step.task,
+          step.reason,
+          `orch-${screened.eventId}-${index}`,
+          paused ? 'held' : 'pending',
+          schedulerAvailable ? null : 'Scheduler is not registered.',
+          created,
+          created,
+          created,
+        );
+      });
+      return id;
+    })();
+  } catch (error) {
+    if (String(error).includes('UNIQUE')) return existingResult(db, screened.eventId);
+    throw error;
+  }
+  if (screened.dryRun || paused || !schedulerAvailable || !workflowId) {
+    const tally = counts(db, workflowId);
+    return {
+      accepted: true,
+      status: screened.dryRun ? 200 : 202,
+      dryRun: screened.dryRun,
+      paused,
+      eventId: screened.eventId,
+      workflowId,
+      ...tally,
+    };
+  }
+  const flushed = await flushDispatches(db, postJob, now, workflowId);
+  return { accepted: true, status: flushed.pending === 0 && flushed.failed.length === 0 ? 201 : 202, eventId: screened.eventId, workflowId, ...flushed };
+}
+
+export async function flushDispatches(db: Sqlite, postJob: JobPoster, now = new Date(), workflowId?: number): Promise<{ queued: number; pending: number; failed: { idempotencyKey: string; error: string }[] }> {
+  ensureOrchestration(db);
+  const due = (workflowId
+    ? db.prepare(`SELECT id, workflow_id FROM dispatches WHERE status IN ('pending', 'failed') AND attempts < ? AND next_attempt_at <= ? AND workflow_id = ? ORDER BY id`).all(MAX_DISPATCH_ATTEMPTS, stamp(now), workflowId)
+    : db.prepare(`SELECT id, workflow_id FROM dispatches WHERE status IN ('pending', 'failed') AND attempts < ? AND next_attempt_at <= ? ORDER BY id`).all(MAX_DISPATCH_ATTEMPTS, stamp(now))) as { id: number; workflow_id: number }[];
+  const touched = new Set<number>();
+  for (const candidate of due) {
+    const claimed = db.prepare(`UPDATE dispatches SET status = 'dispatching', updated_at = ? WHERE id = ? AND status IN ('pending', 'failed') AND attempts < ?`).run(stamp(now), candidate.id, MAX_DISPATCH_ATTEMPTS);
+    if (claimed.changes !== 1) continue;
+    const row = db.prepare(`SELECT * FROM dispatches WHERE id = ?`).get(candidate.id) as DispatchRow;
+    touched.add(row.workflow_id);
+    let result: { ok: true; jobId: number } | { ok: false; error: string };
+    try {
+      result = await postJob({
+        botId: row.bot_id,
+        task: row.task,
+        idempotencyKey: row.idempotency_key,
+        payload: { orchestration: { eventId: row.event_id, workflowId: row.workflow_id, step: row.step_index, idempotencyKey: row.idempotency_key } },
+      });
+    } catch (error) {
+      result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    const attempts = row.attempts + 1;
+    if (result.ok) {
+      db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, attempts = ?, last_error = NULL, updated_at = ? WHERE id = ?`)
+        .run(result.jobId, attempts, stamp(now), row.id);
+    } else if (attempts >= MAX_DISPATCH_ATTEMPTS) {
+      db.prepare(`UPDATE dispatches SET status = 'failed', attempts = ?, last_error = ?, updated_at = ? WHERE id = ?`)
+        .run(attempts, result.error, stamp(now), row.id);
+    } else {
+      const next = new Date(now.getTime() + dispatchBackoffMs(attempts - 1)).toISOString();
+      db.prepare(`UPDATE dispatches SET status = 'pending', attempts = ?, last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?`)
+        .run(attempts, result.error, next, stamp(now), row.id);
+    }
+  }
+  const ids = workflowId ? [workflowId] : [...touched];
+  for (const id of ids) rollup(db, id, stamp(now));
+  return ids.reduce((sum, id) => {
+    const one = counts(db, id);
+    return { queued: sum.queued + one.queued, pending: sum.pending + one.pending, failed: [...sum.failed, ...one.failed] };
+  }, { queued: 0, pending: 0, failed: [] as { idempotencyKey: string; error: string }[] });
+}
+
+export function reclaimDispatches(db: Sqlite): number {
+  ensureOrchestration(db);
+  return db.prepare(`UPDATE dispatches SET status = 'pending' WHERE status = 'dispatching'`).run().changes;
+}
+
+export function releaseHeld(db: Sqlite, now = new Date()): number {
+  ensureOrchestration(db);
+  const rows = db.prepare(`SELECT DISTINCT workflow_id FROM dispatches WHERE status = 'held'`).all() as { workflow_id: number }[];
+  const result = db.prepare(`UPDATE dispatches SET status = 'pending', next_attempt_at = ?, updated_at = ? WHERE status = 'held'`).run(stamp(now), stamp(now));
+  for (const row of rows) rollup(db, row.workflow_id, stamp(now));
+  return result.changes;
+}
+
+export async function recoverOrchestration(db: Sqlite, postJob: JobPoster, options: { paused: boolean; schedulerAvailable: boolean; now?: Date }): Promise<{ queued: number; pending: number; failed: { idempotencyKey: string; error: string }[]; paused?: boolean }> {
+  if (!options.schedulerAvailable) return { queued: 0, pending: 0, failed: [], paused: options.paused };
+  if (options.paused) return { queued: 0, pending: 0, failed: [], paused: true };
+  releaseHeld(db, options.now);
+  const flushed = await flushDispatches(db, postJob, options.now);
+  return flushed;
+}
+
+export function recordDispatchResult(db: Sqlite, input: { idempotencyKey: string; jobId?: number; status: 'done' | 'error' | 'retry'; error?: string; retries?: number }): { ok: boolean; error?: string } {
+  ensureOrchestration(db);
+  const row = db.prepare(`SELECT id, workflow_id, attempts, scheduler_job_id FROM dispatches WHERE idempotency_key = ?`).get(input.idempotencyKey) as {
+    id: number; workflow_id: number; attempts: number; scheduler_job_id: number | null;
+  } | undefined;
+  if (!row) return { ok: false, error: 'Unknown dispatch.' };
+  const now = new Date().toISOString();
+  const jobId = input.jobId || row.scheduler_job_id;
+  if (input.status === 'done') {
+    db.prepare(`UPDATE dispatches SET status = 'done', scheduler_job_id = ?, last_error = NULL, updated_at = ? WHERE id = ?`).run(jobId, now, row.id);
+  } else if (input.status === 'retry') {
+    db.prepare(`UPDATE dispatches SET status = 'queued', scheduler_job_id = ?, last_error = ?, attempts = ?, updated_at = ? WHERE id = ?`)
+      .run(jobId, input.error || 'The job will be tried again.', Math.max(row.attempts, input.retries || 0), now, row.id);
+  } else {
+    db.prepare(`UPDATE dispatches SET status = 'failed', scheduler_job_id = ?, last_error = ?, attempts = ?, updated_at = ? WHERE id = ?`)
+      .run(jobId, input.error || 'The job failed.', MAX_DISPATCH_ATTEMPTS, now, row.id);
+  }
+  rollup(db, row.workflow_id, now);
+  return { ok: true };
+}
+
+export function recentTrace(db: Sqlite, limit = 8): {
+  events: { event_id: string; name: string; bot_id: string; payload_json: string; status: string; created_at: string }[];
+  workflows: { id: number; event_id: string; name: string; event_name: string; status: string; created_at: string }[];
+  dispatches: DispatchRow[];
+} {
+  ensureOrchestration(db);
+  return {
+    events: db.prepare(`SELECT event_id, name, bot_id, payload_json, status, created_at FROM events ORDER BY created_at DESC LIMIT ?`).all(limit) as { event_id: string; name: string; bot_id: string; payload_json: string; status: string; created_at: string }[],
+    workflows: db.prepare(`SELECT id, event_id, name, event_name, status, created_at FROM workflows ORDER BY id DESC LIMIT ?`).all(limit) as { id: number; event_id: string; name: string; event_name: string; status: string; created_at: string }[],
+    dispatches: db.prepare(`SELECT id, event_id, workflow_id, step_index, bot_id, task, reason, idempotency_key, status, scheduler_job_id, attempts, last_error FROM dispatches ORDER BY id DESC LIMIT ?`).all(limit) as DispatchRow[],
+  };
+}
+
+export function saveTasks(db: Sqlite, botId: string, tasks: { task: string; risk: string; summary: string }[]): void {
+  ensureOrchestration(db);
+  const known = new Map(catalogFor(botId).map((item) => [item.task, item]));
+  const rows = tasks.filter((row) => {
+    const spec = known.get(String(row?.task || ''));
+    return Boolean(spec && spec.risk === row?.risk && spec.risk !== 'public');
+  });
+  const replace = db.transaction((accepted: typeof rows) => {
+    db.prepare(`DELETE FROM bot_tasks WHERE bot_id = ?`).run(botId);
+    const insert = db.prepare(`INSERT INTO bot_tasks (bot_id, task, risk, summary) VALUES (?, ?, ?, ?)`);
+    for (const row of accepted) insert.run(botId, row.task, row.risk, row.summary);
+  });
+  replace(rows);
+}

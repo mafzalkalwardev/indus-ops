@@ -1,4 +1,4 @@
-import { createBotService, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
+import { allowedFromCatalog, catalogMenu, createBotService, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
 import { commanderPage } from './page';
 import { preparePlan } from './plan';
 
@@ -104,19 +104,29 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
     } catch { snapshots.push(`${bot.id}: unreachable`); }
   }
   note(ctx.db, snapshots.join(' | ') || 'No bots have registered yet.');
+  let events = 'none';
+  try {
+    const response = await fetch(new URL('/api/internal/events', hub), { headers, signal: AbortSignal.timeout(3000) });
+    if (response.ok) {
+      const trace = await response.json() as { events?: { name: string; bot_id: string }[] };
+      const lines = (trace.events || []).map((event) => `${event.bot_id} announced ${event.name}`);
+      if (lines.length) events = lines.join('\n');
+    }
+  } catch { /* the hub may not have an event yet */ }
+  const menuBots = known.length ? known : ['monitor', 'inquiries', 'reports'];
   const goals = String(ctx.settings.goals || '');
   let parsed: unknown = {};
   try {
     const reply = await ctx.llm(
-      'You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason}. Tasks may only be internal checks, drafts, renders, audits, and digests. Never choose publish, send, deploy, approve, or restore.',
-      `Goals:\n${goals}\n\nFleet:\n${snapshots.join('\n')}\n\nWrite the daily plan.`,
+      `You write the INDUS daily plan as JSON with keys reasoning and actions. actions are {botId, task, reason}. You may only use tasks from this menu:\n${catalogMenu(menuBots)}\nA task that is not on the menu is rejected. Never choose publish, send, deploy, approve, or restore.`,
+      `Goals:\n${goals}\n\nFleet:\n${snapshots.join('\n')}\n\nRecent events:\n${events}\n\nWrite the daily plan.`,
     );
     parsed = extractJson(reply.text);
     note(ctx.db, `Model answered in ${reply.durationMs} ms.`);
   } catch (error) {
     note(ctx.db, `Model unavailable (${error instanceof Error ? error.message : error}). Using the standing checks.`);
   }
-  const prepared = preparePlan(parsed, known.length ? known : ['monitor', 'inquiries', 'reports']);
+  const prepared = preparePlan(parsed, menuBots, allowedFromCatalog(menuBots));
   note(ctx.db, prepared.reasoning);
   let queued = 0;
   for (const action of prepared.accepted) {
