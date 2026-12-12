@@ -158,7 +158,8 @@ export function createBotService(opts: BotOptions) {
 
   const key = loadKey(env.INDUS_ENCRYPTION_KEY || env.SETTINGS_ENCRYPTION_KEY, sharedDir);
   const secretFields = opts.secretFields || [];
-  const token = ((opts.id === 'commander' || opts.id === 'hub') && env.INDUS_COMMANDER_TOKEN) || env.INDUS_BOT_TOKEN || 'dev-bot-token';
+  const fleetToken = env.INDUS_BOT_TOKEN || 'dev-bot-token';
+  const hubToken = ((opts.id === 'commander' || opts.id === 'hub') && env.INDUS_COMMANDER_TOKEN) || fleetToken;
   const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
   const host = loopbackHost(env.HOST);
   const port = Number(env.PORT || opts.defaultPort);
@@ -317,7 +318,7 @@ export function createBotService(opts: BotOptions) {
       recall: async (query) => {
         if (!env.HUB_URL || !env.INDUS_BOT_TOKEN) return [];
         const response = await fetchImpl(new URL(`/api/internal/memory/search?q=${encodeURIComponent(query.slice(0, 200))}&reader=${opts.id}`, env.HUB_URL), {
-          headers: { authorization: `Bearer ${token}`, 'x-indus-bot': opts.id },
+          headers: { authorization: `Bearer ${hubToken}`, 'x-indus-bot': opts.id },
           signal: AbortSignal.timeout(2000),
         }).catch(() => null);
         if (!response?.ok) return [];
@@ -438,7 +439,7 @@ export function createBotService(opts: BotOptions) {
 
   const internal = express.Router();
   internal.use((req, res, next) => {
-    if (!safeEqual(bearer(req.get('authorization')), token)) {
+    if (!safeEqual(bearer(req.get('authorization')), fleetToken)) {
       res.status(401).json({ error: 'Missing bot token.' });
       return;
     }
@@ -529,11 +530,12 @@ export function createBotService(opts: BotOptions) {
     });
     if (delivered.failed) log(null, 'warn', `Event outbox still has ${delivered.failed} event${delivered.failed === 1 ? '' : 's'} to send.`);
     const base = `http://127.0.0.1:${port}`;
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-indus-bot': opts.id };
+    const hubHeaders = { authorization: `Bearer ${hubToken}`, 'content-type': 'application/json', 'x-indus-bot': opts.id };
+    const fleetHeaders = { authorization: `Bearer ${fleetToken}`, 'content-type': 'application/json', 'x-indus-bot': opts.id };
     if (env.HUB_URL) {
       await fetch(new URL('/api/internal/register', env.HUB_URL), {
         method: 'POST',
-        headers,
+        headers: hubHeaders,
         body: JSON.stringify({
           id: opts.id,
           name: opts.name,
@@ -550,7 +552,7 @@ export function createBotService(opts: BotOptions) {
     if (env.SCHEDULER_URL && opts.desired?.length) {
       await fetch(new URL('/api/internal/desired', env.SCHEDULER_URL), {
         method: 'PUT',
-        headers,
+        headers: fleetHeaders,
         body: JSON.stringify({ botId: opts.id, baseUrl: base, jobs: opts.desired }),
         signal: AbortSignal.timeout(4000),
       }).catch(() => undefined);

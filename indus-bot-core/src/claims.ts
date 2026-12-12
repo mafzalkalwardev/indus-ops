@@ -32,11 +32,12 @@ export function unsupportedClaims(text: string): string[] {
     parts.forEach((clause, index) => {
       if (hit(clause)) found.push(clause);
       const next = parts[index + 1];
-      if (!next || hit(next)) return;
+      if (!next || hit(clause) || hit(next)) return;
+      const nounOnly = (phrase: string, noun: RegExp) => noun.test(phrase) && phrase.replace(noun, ' ').replace(/\b(the|a|an|customer|those|these|our|their|then)\b/gi, ' ').replace(/[^a-z]/gi, ' ').trim() === '';
       const nounThenVerb = (/\b(e-?mails?|inbox)\b/i.test(clause) && emailVerb.test(next) && !deniedBefore(next, emailVerb))
         || (/\blogs?\b/i.test(clause) && logVerb.test(next) && !deniedBefore(next, logVerb));
-      const verbThenNoun = (emailVerb.test(clause) && !deniedBefore(clause, emailVerb) && /\b(e-?mails?|inbox)\b/i.test(next))
-        || (logVerb.test(clause) && !deniedBefore(clause, logVerb) && /\blogs?\b/i.test(next));
+      const verbThenNoun = (emailVerb.test(clause) && !deniedBefore(clause, emailVerb) && nounOnly(next, /\b(e-?mails?|inbox)\b/i))
+        || (logVerb.test(clause) && !deniedBefore(clause, logVerb) && nounOnly(next, /\blogs?\b/i));
       if (nounThenVerb || verbThenNoun) {
         if (!hit(clause)) found.push(clause);
         found.push(next);

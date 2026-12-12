@@ -17,6 +17,10 @@ it('rejects claims that mail was sent or logs were reviewed', () => {
   expect(verifyEvidence('No mail was sent, I deployed the site.').ok).toBe(false);
   expect(verifyEvidence('The logs look normal, and nothing was sent.').ok).toBe(true);
   expect(verifyEvidence('I sent, the customer emails.').ok).toBe(false);
+  expect(verifyEvidence('Checked uptime, and the logs were quiet.').ok).toBe(true);
+  const kept = scrubClaims('I sent the emails, delivered the report.');
+  expect(kept.text).toContain('delivered the report');
+  expect(kept.text).not.toContain('I sent the emails');
   const scrubbedSplit = scrubClaims('I sent the note and the customer emails.');
   expect(scrubbedSplit.text).not.toContain('customer emails');
   expect(scrubbedSplit.text).toContain('Execution claims were rejected');
