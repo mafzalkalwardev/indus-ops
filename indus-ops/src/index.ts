@@ -9,6 +9,8 @@ import Database from 'better-sqlite3';
 import {
   bearer,
   FLEET_CATALOG,
+  guardAsyncRoutes,
+  jsonErrors,
   createVoiceService,
   defaultVoicePaths,
   ensureRoleToken,
@@ -135,7 +137,7 @@ function proxy(req: express.Request, res: express.Response, target: string, user
   req.pipe(upstream);
 }
 
-const app = express();
+const app = guardAsyncRoutes(express());
 app.disable('x-powered-by');
 
 app.get('/healthz', (_req, res) => res.json({ ok: true, service: 'indus-ops' }));
@@ -458,6 +460,7 @@ app.get('/api/inbox', requireUser, async (_req, res) => {
 });
 
 app.post('/api/inbox/:botId/:id/:action', requireUser, async (req, res) => {
+  if (!/^\d+$/.test(req.params.id) || !['approve', 'reject', 'edit'].includes(req.params.action)) return res.status(400).json({ error: 'Unknown approval action.' });
   const bot = db.prepare(`SELECT base_url FROM registry WHERE id = ?`).get(req.params.botId) as { base_url: string } | undefined;
   if (!bot) return res.status(404).json({ error: 'Bot is not registered.' });
   const user = (req as express.Request & { user: { id: number; username: string } }).user;
@@ -557,6 +560,7 @@ app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
 });
 
 app.get('/', (_req, res) => res.type('html').send(hubPage()));
+app.use(jsonErrors('indus-ops'));
 
 app.listen(port, host, () => {
   console.log(`INDUS Ops hub on http://${host}:${port}`);

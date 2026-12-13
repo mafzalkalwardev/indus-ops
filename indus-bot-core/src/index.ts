@@ -14,6 +14,7 @@ export { delegableTasks, catalogFor, catalogMenu, allowedFromCatalog, reactionsF
 export type { TaskRisk, TaskSpec, ScreenedEvent, EventPostResult } from './catalog';
 export { ensureOutbox, saveOutbox, deliverOutbox, outboxBackoffMs } from './outbox';
 export { createBotService, hubUser } from './service';
+export { guardAsyncRoutes, jsonErrors } from './async-routes';
 export type { BotDeps, DesiredJob, FieldSpec, Proposal, TaskContext, TaskResult, ApprovalItem, Sql } from './service';
 export {
   APP_VERSION,

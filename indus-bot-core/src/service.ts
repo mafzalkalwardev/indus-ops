@@ -4,6 +4,7 @@ import path from 'node:path';
 import express, { type Express, type Request, type Response } from 'express';
 import Database from 'better-sqlite3';
 import { decryptString, encryptString, ensureRoleToken, loadKey, safeEqual, verifySso, type SsoUser } from './crypto';
+import { guardAsyncRoutes, jsonErrors } from './async-routes';
 import { llmConfig, loopbackHost, smtpConfig, type LlmConfig, type SmtpConfig } from './env';
 import { bearer } from './http';
 import { completeLlm, llmHealth, tokenBudget, withLlmLock } from './llm';
@@ -432,7 +433,7 @@ export function createBotService(opts: BotOptions) {
     return { ok: true, status: 'approved', result };
   }
 
-  const app = express();
+  const app = guardAsyncRoutes(express());
   app.disable('x-powered-by');
   app.use(express.json({ limit: '512kb' }));
   app.get('/healthz', (_req, res) => {
@@ -441,7 +442,7 @@ export function createBotService(opts: BotOptions) {
   });
   opts.publicRoutes?.(app, deps);
 
-  const internal = express.Router();
+  const internal = guardAsyncRoutes(express.Router());
   internal.use((req, res, next) => {
     if (!safeEqual(bearer(req.get('authorization')), fleetToken)) {
       res.status(401).json({ error: 'Missing bot token.' });
@@ -574,6 +575,8 @@ export function createBotService(opts: BotOptions) {
     readSettings,
     async start(options?: { register?: boolean }) {
       health = await llmHealth(llm());
+      // Registered last so it also covers routes a bot adds after creation.
+      app.use(jsonErrors(opts.id));
       server = app.listen(port, host);
       await new Promise<void>((resolve) => server?.once('listening', () => resolve()));
       if (options?.register !== false) {

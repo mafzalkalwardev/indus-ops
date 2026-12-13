@@ -103,7 +103,7 @@ export function commanderPage(): string {
   <div class="layout">
     <section><h2>THOUGHTS</h2><div class="scroll" id="thoughts"></div></section>
     <section class="fleet"><h2>FLEET</h2><div class="scroll"><svg id="graph" viewBox="0 0 720 470" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Fleet graph"></svg>
-      <div class="legend"><span class="l-live">Running</span><span class="l-warn">Needs a look</span><span class="l-bad">Unreachable</span></div>
+      <div class="legend"><span class="l-idle">Online, idle</span><span class="l-live">Running</span><span class="l-warn">Needs a look</span><span class="l-bad">Unreachable</span></div>
       <p id="why">Decisions show their reasoning here.</p></div></section>
     <section><h2>GOALS</h2><textarea id="goals" aria-label="Goals" placeholder="Grow organic traffic for MailForge. Keep every public reply in the inbox."></textarea>
       <div class="row"><button id="save" type="button">Save goals</button><span class="note" id="saved"></span></div></section>
