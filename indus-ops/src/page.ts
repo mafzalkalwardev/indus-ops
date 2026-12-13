@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+const asset = (file:string) => readFileSync(new URL(file,import.meta.url),'utf8');
 import { symbols, palette } from '../../indus-bot-core/src/identity';
 export function hubPage(): string {
   return `<!doctype html>
@@ -174,6 +176,7 @@ export function hubPage(): string {
     :focus-visible {outline:2px solid var(--champagne);outline-offset:3px}
     @media(max-width:760px){#app>nav {position:static} .grid{grid-template-columns:minmax(0,1fr)} .neural-room{display:none}}
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+    ${asset('./headquarters.css')}
   </style>
 </head>
 <body>
@@ -189,6 +192,7 @@ export function hubPage(): string {
       if (csrf && opts && opts.method && opts.method !== 'GET') headers['x-csrf-token'] = csrf;
       const res = await fetch(path, Object.assign({}, opts, { headers }));
       const data = await res.json().catch(()=>{ throw new Error("Service unavailable"); });
+      if (res.status===401 && el('out')) { leave(); clearInterval(timer); csrf=''; auth(false); }
       if (!res.ok) { const err = new Error(data.error || res.statusText); err.status = res.status; throw err; }
       return data;
     }
@@ -203,8 +207,9 @@ export function hubPage(): string {
       leave(); leave = () => {};
       clearInterval(timer);
       const tab = (id, label, extra) => '<button type="button" data-go="'+id+'"'+(active===id?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';
-      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Agent fleet')+tab('missions','Missions')+tab('inbox','Approvals',badge())+tab('instruct','Instructions')+tab('voice','Voice')+tab('memory','Memory')+'<button type="button" id="out">Sign out</button></nav><main><div role="alert" id="failure" class="bad"></div>'+body+'</main>';
+      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('executive','Executive')+tab('overview','Agent fleet')+tab('missions','Missions')+tab('inbox','Approvals',badge())+tab('instruct','Instructions')+tab('voice','Voice')+tab('memory','Memory')+tab('board','Boardroom')+tab('business','Workspaces')+tab('workflows','Workflows')+tab('services','Integrations')+tab('models','Models & hardware')+tab('alerts','Notifications')+'<button id="searchHQ">Search · Ctrl K</button>'+'<button type="button" id="out">Sign out</button></nav><main><div role="alert" id="failure" class="bad"></div>'+body+'</main>';
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => navigate(btn.dataset.go));
+      el('searchHQ').onclick=paletteDialog;
       const out = document.getElementById('out');
       if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
     }
@@ -236,23 +241,6 @@ export function hubPage(): string {
         + '<div class="bot-foot">'+(s.cls==='offline' ? '<span>Approvals unknown</span>' : pend ? '<a class="pend" href="#inbox" data-go="inbox">'+pend+' pending · review</a>' : '<span class="sub">Pending 0</span>')
         + '<a class="btn ghost" href="/bots/'+esc(bot.id)+'/">Open '+esc(bot.name)+' →</a></div></article>';
     }
-    function neuralMap(bots){
-      const commander = bots.find(b=>String(b.id).toLowerCase().includes('commander'));
-      const peers = bots.filter(b=>b!==commander);
-      const nodes = peers.map((b,i)=>{
-        const angle = -Math.PI/2 + i*2*Math.PI/Math.max(1,peers.length);
-        return {b,x:450+350*Math.cos(angle),y:300+225*Math.sin(angle)};
-      });
-      const wires = nodes.map(({b,x,y})=>{
-        const d='M450 300 Q'+((450+x)/2)+' '+((300+y)/2-25)+' '+x+' '+y;
-        return '<path class="wire" d="'+d+'"/>'+(stateOf(b).cls==='running'?'<path class="wire running" d="'+d+'"/>':'');
-      }).join('');
-      function node(b,x,y,central){
-        const s=stateOf(b), radius=central?46:21;
-        return '<a href="/bots/'+encodeURIComponent(b.id)+'/" aria-label="'+esc(b.name)+' — '+s.label+'"><g class="node '+s.cls+'" style="--agent-color:'+agentColor(b)+'" transform="translate('+x+' '+y+')"><circle r="'+(radius+8)+'" fill="none" stroke="currentColor" opacity=".18"/><circle class="halo" r="'+(radius+4)+'" stroke="currentColor" stroke-dasharray="9 6 2 6" fill="none"/><circle class="core" r="'+radius+'" fill="#102330" stroke="currentColor" stroke-width="1.5"/><circle r="'+(radius*.48)+'" fill="currentColor" opacity=".17"/><circle r="'+(radius*.16)+'" fill="currentColor"/><text class="'+(central?'core-label':'')+'" y="'+(radius+20)+'">'+esc(b.name)+'</text></g></a>';
-      }
-      return '<svg viewBox="0 0 900 600" role="group" aria-label="Agent status network"><defs><radialGradient id="neural-core"><stop stop-color="#dcffff"/><stop offset=".25" stop-color="#62e6ec"/><stop offset=".6" stop-color="#17677f"/><stop offset="1" stop-color="#0a2038"/></radialGradient><filter id="neural-glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><pattern id="neural-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#8bd9cc" stroke-opacity=".07"/></pattern></defs><rect width="900" height="600" fill="url(#neural-grid)"/><ellipse cx="450" cy="300" rx="350" ry="225" fill="none" stroke="#385b6b" stroke-dasharray="3 8"/>'+wires+nodes.map(({b,x,y})=>node(b,x,y,false)).join('')+(commander?'<a href="/bots/'+encodeURIComponent(commander.id)+'/" aria-label="'+esc(commander.name)+' — '+stateOf(commander).label+'"><g class="node '+stateOf(commander).cls+'"><circle cx="450" cy="300" r="132" fill="none" stroke="currentColor" opacity=".12"/><circle class="core-orbit" cx="450" cy="300" r="116" fill="none" stroke="currentColor" stroke-dasharray="40 20 3 30" opacity=".5"/><circle class="core-orbit reverse" cx="450" cy="300" r="94" fill="none" stroke="currentColor" stroke-dasharray="85 35 2 10" opacity=".7"/><circle class="core" cx="450" cy="300" r="73" fill="#0b2437" stroke="currentColor"/><circle cx="450" cy="300" r="54" fill="url(#neural-core)" opacity=".8"/><path d="M450 253L491 277V323L450 347L409 323V277Z M450 253V347 M409 277L491 323 M491 277L409 323" fill="none" stroke="currentColor"/><circle class="'+(stateOf(commander).cls==='running'?'core-pulse':'')+'" cx="450" cy="300" r="14" fill="currentColor"/><rect x="378" y="379" width="144" height="35" rx="6" fill="#07121f" stroke="#32788b"/><text x="450" y="393" class="core-label">INDUS COMMANDER</text><text x="450" y="406">'+stateOf(commander).label.toUpperCase()+'</text></g></a>':'<text x="450" y="300">Commander not registered</text>')+'</svg><div class="neural-caption">Agent topology · animated links indicate running agents, not verified message transfers. Select a node to open its dashboard.</div>';
-    }
     function paintOverview(data){
       pendingCount = Number(data.pending || 0);
       const bots = data.bots || [];
@@ -264,10 +252,7 @@ export function hubPage(): string {
         + (pendingCount ? '<a class="btn primary" href="#inbox" data-go="inbox">'+pendingCount+' approval'+(pendingCount===1?'':'s')+' waiting · Open inbox</a>' : '<span class="stat">No approvals reported.</span>')
         + '<span class="stat">'+online+' of '+bots.length+' bots online</span>';
       const room = document.getElementById('neural-room');
-      if(room){
-        const map = neuralMap(bots);
-        if(room.dataset.html!==map){room.innerHTML=map;room.dataset.html=map;}
-      }
+      if(room && !room.update)room.update=fleetView();
       const kpis = document.getElementById('fleet-kpis');
       if (kpis) {
         const running = bots.filter(b => stateOf(b).cls === 'running').length;
@@ -290,6 +275,7 @@ export function hubPage(): string {
     });
     async function show(name){
       window.scrollTo(0,0);
+      if (['executive','alerts'].includes(name)) return livePage(name);
       if (name === 'memory') return memory();
       try {
         if (name === 'inbox') return await inbox();
@@ -298,11 +284,11 @@ export function hubPage(): string {
         if (name === 'voice') return await voice();
         const data = await api('/api/overview');
         pendingCount = Number(data.pending || 0);
-        shell('Command center', '<section class="fleet-kpis" id="fleet-kpis" aria-label="Fleet metrics"></section><div class="bar" id="summary"></div><section class="neural-room" id="neural-room" aria-label="Intelligence network"></section><div class="fleet-intro"><div><h2>Agent workforce</h2><p class="sub">Monitor specialists and open their workspaces.</p></div><input class="fleet-search" id="fleet-search" type="search" aria-label="Search agents" placeholder="Search agents…"></div><section class="grid" id="fleet"></section>', 'overview');
+        shell('Command center', '<section class="fleet-kpis" id="fleet-kpis" aria-label="Fleet metrics"></section><div class="bar" id="summary"></div><section class="hq" id="neural-room" aria-label="Intelligence network"></section><div class="fleet-intro"><div><h2>Agent workforce</h2><p class="sub">Monitor specialists and open their workspaces.</p></div><input class="fleet-search" id="fleet-search" type="search" aria-label="Search agents" placeholder="Search agents…"></div><section class="grid" id="fleet"></section>', 'overview');
         let latestOverview = data;
         document.getElementById('fleet-search').oninput = () => paintOverview(latestOverview);
-        paintOverview(data);
-        timer = setInterval(async () => { if (document.hidden) return; try { latestOverview = await api('/api/overview'); document.getElementById("failure").textContent = ""; paintOverview(latestOverview); } catch (e) { if (e.status === 401) boot(); else report(e); } }, 5000);
+        paintOverview(data); el("neural-room").update(data.bots);
+        timer = setInterval(async () => { if (document.hidden) return; try { latestOverview = await api('/api/overview'); document.getElementById("failure").textContent = ""; paintOverview(latestOverview); el("neural-room")?.update(latestOverview.bots); } catch (e) { if (e.status === 401) boot(); else report(e); } }, 5000);
       } catch (error) { if (error.status === 401) return boot(); app.innerHTML = '<main><article><h2>Could not load</h2><p class="bad">'+esc(error.message)+'</p><p><button type="button" class="ghost" onclick="boot()">Try again</button></p></article></main>'; }
     }
     async function inbox(){
@@ -563,6 +549,7 @@ export function hubPage(): string {
       if (!session.user) return auth(false);
       show(location.hash.slice(1) || 'overview');
     }
+    ${asset('./headquarters.js')}
     boot();
   </script>
 </body>
