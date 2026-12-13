@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { allowedFromCatalog } from '@indus/bot-core';
-import { preparePlan, queueWithoutMission } from '../src/plan';
+import { preparePlan, queueWithoutMission, summarizeReports } from '../src/plan';
 
 it('drops public work and falls back to checks', () => {
   const result = preparePlan({
@@ -44,4 +44,20 @@ it('does not call the approval API', () => {
   expect(source.includes('/api/approvals')).toBe(false);
   expect(source.includes('apply-fix')).toBe(false);
   expect(source.includes('/api/internal/jobs')).toBe(false);
+});
+
+it('keeps optional email delivery out of model plans and fallback checks', () => {
+  const result = preparePlan({ actions: [{ botId: 'reports', task: 'digest', reason: 'test' }] }, ['reports', 'monitor']);
+  expect(result.rejected).toHaveLength(1);
+  expect(result.accepted.map(step => step.task)).toEqual(['check']);
+  expect(result.reasoning).not.toContain('are queued');
+});
+
+it('counts only fully evidenced missions as complete', () => {
+  expect(summarizeReports([
+    { state: 'completed', total: 3, verified: 3 },
+    { state: 'completed', total: 2, verified: 1 },
+    { state: 'queued' },
+  ])).toContain('1 completed, 1 unverified, 1 queued');
+  expect(summarizeReports(null)).toContain('unavailable');
 });

@@ -1,3 +1,5 @@
+import { registerDaily } from './daily';
+import { missionReport, registerOperations } from './operations';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
@@ -6,6 +8,7 @@ import express from 'express';
 import Database from 'better-sqlite3';
 import {
   bearer,
+  FLEET_CATALOG,
   createVoiceService,
   defaultVoicePaths,
   ensureRoleToken,
@@ -197,6 +200,11 @@ app.post('/api/internal/register', (req, res) => {
   if (!who.ok) return res.status(who.status).json({ error: who.error });
   const body = req.body || {};
   if (String(body.id || '') !== who.botId) return res.status(403).json({ error: 'A bot can only register itself.' });
+  if (!Object.hasOwn(FLEET_CATALOG, who.botId) || typeof body.baseUrl !== 'string' ||
+      !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(body.baseUrl) ||
+      Number(body.baseUrl.split(':').pop()) > 65535) {
+    return res.status(400).json({ error: 'A known agent and loopback service URL are required.' });
+  }
   db.prepare(`INSERT INTO registry (id, name, description, base_url, version, capabilities, accent, seen_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, base_url=excluded.base_url,
@@ -290,6 +298,19 @@ app.post('/api/internal/dispatches/result', async (req, res) => {
     }
   }
   res.json(result);
+});
+
+app.get('/api/internal/commander/reports', (req, res) => {
+  const who = identity(req);
+  if (!who.ok) return res.status(who.status).json({ error: who.error });
+  if (who.botId !== 'commander') return res.status(403).json({ error: 'Commander only.' });
+  const reports = db.transaction(() => {
+    const rows = db.prepare(`SELECT w.id FROM workflows w JOIN events e ON e.event_id = w.event_id
+      WHERE e.bot_id = 'commander' AND e.name = 'mission.created' ORDER BY w.id DESC LIMIT 20`)
+      .all() as { id: number }[];
+    return rows.map(row => missionReport(db, row.id));
+  })();
+  res.set('Cache-Control', 'no-store').json({ reports });
 });
 
 app.post('/api/internal/missions', async (req, res) => {
@@ -406,6 +427,9 @@ function requireUser(req: express.Request, res: express.Response, next: express.
   (req as express.Request & { user: typeof user }).user = user;
   next();
 }
+
+registerOperations(app, db, requireUser);
+registerDaily(app, db, requireUser);
 
 app.get('/api/overview', requireUser, async (_req, res) => {
   const list = await fleetState();

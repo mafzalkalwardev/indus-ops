@@ -83,9 +83,13 @@ export function sanitizePlan(
   const accepted: PlanAction[] = [];
   const rejected: { action: PlanAction; reason: string }[] = [];
   for (const action of actions) {
+    if (!action || typeof action !== 'object') {
+      rejected.push({ action, reason: 'Invalid plan step.' });
+      continue;
+    }
     const task = String(action.task || '');
     const botId = String(action.botId || '');
-    const permit = allowed[botId];
+    const permit = Object.hasOwn(allowed, botId) ? allowed[botId] : undefined;
     if (!permit) {
       rejected.push({ action, reason: `Unknown bot ${botId}.` });
       continue;
