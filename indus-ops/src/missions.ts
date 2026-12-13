@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
-import { catalogFor, sanitizePlan, type PlanAction } from '@indus/bot-core';
+import { delegableTasks, sanitizePlan, type PlanAction } from '@indus/bot-core';
 import { flushDispatches, opsFlag, writeAudit, type JobPoster } from './orchestration';
 
 type Sqlite = InstanceType<typeof Database>;
@@ -25,14 +25,19 @@ export function createMission(
   const actions = Array.isArray(input.actions) ? input.actions : [];
   if (!actions.length || actions.length > MISSION_LIMITS.maxSteps) return { ok: false, status: 400, error: `A mission can contain 1 to ${MISSION_LIMITS.maxSteps} tasks.` };
   const seen = new Set<string>();
-  for (const action of actions) {
+  for (const [index, action] of actions.entries()) {
+    if (!action || typeof action.botId !== 'string' || typeof action.task !== 'string' ||
+        (action.dependsOn !== undefined && (!Array.isArray(action.dependsOn) ||
+        action.dependsOn.some(step => !Number.isInteger(step) || step < 0 || step >= index)))) {
+      return { ok: false, status: 400, error: 'Invalid task or dependency.' };
+    }
     const key = `${action.botId}:${action.task}`;
     if (seen.has(key)) return { ok: false, status: 400, error: `Duplicate task ${key}.` };
     seen.add(key);
-    const spec = catalogFor(String(action.botId || '')).find((item) => item.task === action.task);
-    if (!spec || spec.risk === 'public') return { ok: false, status: 400, error: `${action.botId} cannot be told to ${action.task}.` };
+    const spec = delegableTasks(String(action.botId || '')).find((item) => item.task === action.task);
+    if (!spec) return { ok: false, status: 400, error: `${action.botId} cannot be told to ${action.task}.` };
   }
-  const allowed = Object.fromEntries(actions.map((action) => [action.botId, catalogFor(action.botId).filter((item) => item.risk !== 'public').map((item) => item.task)]));
+  const allowed = Object.fromEntries(actions.map((action) => [action.botId, delegableTasks(action.botId).map((item) => item.task)]));
   const filtered = sanitizePlan(actions, allowed);
   if (filtered.rejected.length || filtered.accepted.length !== actions.length) {
     return { ok: false, status: 400, error: filtered.rejected[0]?.reason || 'The mission was not accepted.' };
@@ -60,9 +65,9 @@ export function createMission(
       const depends = (action.dependsOn || []).filter((step) => step < index);
       insert.run(id, mission, index, action.botId, action.task, action.reason, `mission-${id}-${index}`, JSON.stringify(depends), depends.length ? 'waiting' : 'pending', created, created, created);
     });
+    writeAudit(db, actor, 'mission', String(mission), title, now);
     return mission;
   })();
-  writeAudit(db, actor, 'mission', String(workflowId), title, now);
   return { ok: true, workflowId, eventId: id, queuedReady: filtered.accepted.filter((action, index) => !(action.dependsOn || []).some((step) => step < index)).length };
 }
 
@@ -76,10 +81,10 @@ export function requestAssist(
   const task = String(input.task || '');
   if (opsFlag(db, 'emergency') === '1') return { ok: false, status: 409, error: 'Emergency stop is on.' };
   if (from === to) return { ok: false, status: 400, error: 'A bot cannot assist itself.' };
-  const spec = catalogFor(to).find((item) => item.task === task);
+  const spec = delegableTasks(to).find((item) => item.task === task);
   if (!spec || (spec.risk !== 'read' && spec.risk !== 'draft')) return { ok: false, status: 403, error: `${to} cannot be asked to ${task}.` };
   const depth = Number(input.depth || 0);
-  if (!Number.isInteger(depth) || depth >= MISSION_LIMITS.maxDepth) return { ok: false, status: 400, error: 'That delegation is too deep.' };
+  if (!Number.isInteger(depth) || depth < 0 || depth >= MISSION_LIMITS.maxDepth) return { ok: false, status: 400, error: 'That delegation is too deep.' };
   const ref = `${from}:${to}:${task}`;
   const recent = db.prepare(`SELECT id FROM audit WHERE action = 'assist' AND ref = ? AND at > ?`).get(ref, new Date(now.getTime() - 10 * 60_000).toISOString());
   if (recent) return { ok: false, status: 409, error: 'That assistance was already requested.' };

@@ -10,7 +10,7 @@ export { unsupportedClaims, scrubClaims, verifyEvidence } from './claims';
 export { acceptanceGate, OPERATOR_VPS_RUNS } from './reported-runs';
 export type { ReportedRun } from './reported-runs';
 export { readHardware, inferenceStatus, selectBackend, activationDecision, planResidency, scoreBenchmark, fitContext, findCached, MODEL_CARDS } from './inference';
-export { catalogFor, catalogMenu, allowedFromCatalog, reactionsFor, emitEvent, screenEvent, eventIdFor, FLEET_CATALOG, EVENT_TYPES } from './catalog';
+export { delegableTasks, catalogFor, catalogMenu, allowedFromCatalog, reactionsFor, emitEvent, screenEvent, eventIdFor, FLEET_CATALOG, EVENT_TYPES } from './catalog';
 export type { TaskRisk, TaskSpec, ScreenedEvent, EventPostResult } from './catalog';
 export { ensureOutbox, saveOutbox, deliverOutbox, outboxBackoffMs } from './outbox';
 export { createBotService, hubUser } from './service';

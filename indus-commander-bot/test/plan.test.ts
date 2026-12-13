@@ -45,3 +45,10 @@ it('does not call the approval API', () => {
   expect(source.includes('apply-fix')).toBe(false);
   expect(source.includes('/api/internal/jobs')).toBe(false);
 });
+
+it('keeps optional email delivery out of model plans and fallback checks', () => {
+  const result = preparePlan({ actions: [{ botId: 'reports', task: 'digest', reason: 'test' }] }, ['reports', 'monitor']);
+  expect(result.rejected).toHaveLength(1);
+  expect(result.accepted.map(step => step.task)).toEqual(['check']);
+  expect(result.reasoning).not.toContain('are queued');
+});

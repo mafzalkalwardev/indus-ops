@@ -73,21 +73,27 @@ export const FLEET_CATALOG: Record<string, TaskSpec[]> = {
 };
 
 export function catalogFor(botId: string): TaskSpec[] {
-  return FLEET_CATALOG[botId] || [];
+  return Object.hasOwn(FLEET_CATALOG, botId) ? FLEET_CATALOG[botId] : [];
+}
+
+export function delegableTasks(botId: string): TaskSpec[] {
+  return catalogFor(botId).filter(item =>
+    (item.risk === 'read' || item.risk === 'draft') &&
+    !(botId === 'commander' && item.task === 'plan') &&
+    !(botId === 'scheduler' && item.task === 'tick'));
 }
 
 export function allowedFromCatalog(botIds: string[]): Record<string, string[]> {
   const allowed: Record<string, string[]> = {};
   for (const botId of botIds) {
-    const tasks = catalogFor(botId).filter((item) => item.risk !== 'public').map((item) => item.task);
+    const tasks = delegableTasks(botId).map((item) => item.task);
     if (tasks.length) allowed[botId] = [...tasks, 'instruct'];
   }
   return allowed;
 }
 
 export function catalogMenu(botIds: string[]): string {
-  return botIds.flatMap((botId) => catalogFor(botId)
-    .filter((item) => item.risk !== 'public')
+  return botIds.flatMap((botId) => delegableTasks(botId)
     .map((item) => `${botId}: ${item.task} (${item.risk}) — ${item.summary}`)).join('\n');
 }
 

@@ -1,33 +1,12 @@
-import { sanitizePlan, scrubClaims, type PlanAction } from '@indus/bot-core';
+import { allowedFromCatalog, FLEET_CATALOG, sanitizePlan, scrubClaims, type PlanAction } from '@indus/bot-core';
 
-export const ALLOWED: Record<string, string[]> = {
-  monitor: ['check', 'instruct'],
-  seo: ['check', 'instruct'],
-  mailforge: ['check', 'instruct'],
-  inquiries: ['check', 'instruct'],
-  leads: ['check', 'instruct'],
-  reports: ['digest', 'instruct'],
-  marketing: ['draft', 'render', 'instruct'],
-  security: ['audit', 'instruct'],
-  backup: ['backup', 'drill', 'instruct'],
-  devops: ['triage', 'instruct'],
-  content: ['draft', 'instruct'],
-  translator: ['translate', 'instruct'],
-  crm: ['sync', 'instruct'],
-  invoice: ['report', 'instruct'],
-  support: ['refresh-docs', 'instruct'],
-  competitor: ['scan', 'instruct'],
-  analytics: ['rollup', 'instruct'],
-  scheduler: ['tick', 'instruct'],
-  commander: ['plan', 'summary', 'instruct'],
-};
+export const ALLOWED = allowedFromCatalog(Object.keys(FLEET_CATALOG));
 
 export function fallbackPlan(known: string[]): PlanAction[] {
   return [
     { botId: 'monitor', task: 'check', reason: 'Confirm the sites before asking anyone to write.' },
     { botId: 'security', task: 'audit', reason: 'Read the box before changing it.' },
     { botId: 'inquiries', task: 'check', reason: 'Draft replies. Nothing sends.' },
-    { botId: 'reports', task: 'digest', reason: 'Summarize whatever the other bots recorded.' },
   ].filter((action) => known.includes(action.botId));
 }
 
@@ -38,7 +17,7 @@ export function preparePlan(raw: unknown, known: string[], allowed: Record<strin
   const knownAllowed = Object.fromEntries(Object.entries(allowed).filter(([bot]) => known.includes(bot) || bot === 'commander'));
   const filtered = sanitizePlan(actions, knownAllowed);
   if (!filtered.accepted.length) {
-    return { accepted: fallbackPlan(known), rejected: filtered.rejected, reasoning: `${reasoning} No safe model actions survived, so the standing morning checks are queued.` };
+    return { accepted: fallbackPlan(known), rejected: filtered.rejected, reasoning: `${reasoning} No safe model actions survived, so the standing morning checks are proposed.` };
   }
   return { ...filtered, reasoning };
 }
