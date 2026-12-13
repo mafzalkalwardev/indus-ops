@@ -98,7 +98,7 @@ await check('fleet search filters agents', async () => {
   await page.waitForFunction(() => document.querySelectorAll('#fleet article.bot').length === 19, null, { timeout: 5000 });
 });
 await check('every hub tab renders without a load failure', async () => {
-  for (const tab of ['missions', 'inbox', 'instruct', 'voice', 'memory', 'overview']) {
+  for (const tab of ['missions', 'inbox', 'instruct', 'voice', 'memory', 'intelligence', 'overview']) {
     await page.locator(`nav [data-go="${tab}"]`).click();
     await page.locator(`nav [data-go="${tab}"][aria-current="page"]`).waitFor({ timeout: 8000 });
     const failure = await page.locator('#failure').innerText().catch(() => '');
@@ -150,6 +150,51 @@ await check('workspace memory is isolated, correctable and deletable', async () 
   page.once('dialog', (d) => d.accept());
   await page.locator('#memories [data-del]').first().click();
   await page.waitForFunction(() => !document.getElementById('memories').innerText.includes('Synthetic preference'), null, { timeout: 8000 });
+});
+await check('personality change applies only after owner approval', async () => {
+  await page.locator('nav [data-go="intelligence"]').click();
+  await page.locator('#iagent option').first().waitFor({ state: 'attached', timeout: 8000 });
+  const settled = () => page.waitForFunction(() => !document.getElementById('iws').disabled, null, { timeout: 8000 });
+  await settled();
+  await page.locator('#iws').selectOption('agency');
+  await settled();
+  assert(await page.locator('#iagent option').count() === 19, 'expected 19 agent personalities');
+  await page.locator('#iagent').selectOption('support');
+  assert((await page.locator('#iagent').innerText()).includes('Nicole'), 'support is not presented as Nicole');
+  const before = await page.locator('[data-trait="humour"]').inputValue();
+  const version = Number((await page.locator('#iagent option:checked').innerText()).match(/v(\d+)$/)[1]);
+  const target = before === '70' ? '60' : '70';
+  await page.locator('[data-trait="humour"]').fill(target);
+  await page.locator('#ipropose').click();
+  await page.locator('#iprops [data-ok="1"]').waitFor({ timeout: 8000 });
+  assert(await page.locator('[data-trait="humour"]').inputValue() === before, 'setting changed before approval');
+  await page.locator('#iprops [data-ok="1"]').click();
+  await page.waitForFunction((t) => document.querySelector('[data-trait="humour"]')?.value === t, target, { timeout: 8000 });
+  assert((await page.locator('#iagent option:checked').innerText()).endsWith('v' + (version + 1)), 'version did not advance');
+});
+await check('anonymous survey import needs consent and releases a finding at five ballots', async () => {
+  const rows = (n, start) => Array.from({ length: n }, (_, i) => `${(start + i).toString(16).padStart(32, '0')},Synthetic Name,agree`);
+  const file = (n, start) => ({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: Buffer.from(['ballot,Name,calm leadership', ...rows(n, start)].join('\n')) });
+  await page.locator('#iws').selectOption('agency');
+  await page.waitForFunction(() => !document.getElementById('iws').disabled, null, { timeout: 8000 });
+  await page.locator('#sfile').setInputFiles(file(4, 1));
+  await page.locator('#simport').click();
+  await page.locator('#serr').filter({ hasText: /Confirm independent participation/ }).waitFor({ timeout: 5000 });
+  await page.locator('#sconsent').check();
+  await page.locator('#simport').click();
+  // A completed import clears the file and the consent box, and stamps the update time.
+  await page.waitForFunction(() => !document.getElementById('sfile').files.length && !document.getElementById('simport').disabled
+    && !document.getElementById('sfind').innerText.includes('Updated: never'), null, { timeout: 8000 });
+  assert(!(await page.locator('#sconsent').isChecked()), 'consent carried over to the next import');
+  assert((await page.locator('#sfind').innerText()).includes('No direction has five ballots yet.'), 'released below five ballots');
+  await page.locator('#sfile').setInputFiles(file(1, 5));
+  await page.locator('#sconsent').check();
+  await page.locator('#simport').click();
+  await page.locator('#sfind').getByText('calm leadership').waitFor({ timeout: 8000 });
+  assert(!(await page.locator('#sfind').innerText()).includes('Synthetic Name'), 'respondent name leaked');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#sdelete').click();
+  await page.locator('#sfind').getByText('No direction has five ballots yet.').waitFor({ timeout: 8000 });
 });
 await check('hub pages produced no console errors or failed hub requests', async () => {
   assert(pageProblems.length === 0, pageProblems.slice(0, 5).join(' | '));
