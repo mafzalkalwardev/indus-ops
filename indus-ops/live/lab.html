@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice lab · INDUS</title>
+<style>
+body{margin:5vh auto;padding:0 5vw;max-width:820px;background:#10151d;color:#e1e9ed;font:16px/1.6 system-ui}h1{letter-spacing:-.04em}a,b{color:#80e5d2}
+fieldset{border:1px solid #40505d;border-radius:14px;margin:1em 0}label{display:inline-block;margin:6px}
+input,select,button{font:inherit;padding:.45em;border-radius:7px;background:#192634;color:inherit;border:1px solid #53687e;max-width:95%}
+button{cursor:pointer;margin:4px}button:first-of-type{background:#086450}#stop{background:#982f42}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<a href="/">← INDUS Ops</a><h1>Voice lab</h1>
+<p>Owner session · <b id="mic" role="status">Microphone off</b> · 5 minute microphone limit</p>
+<p>Speech goes to the hub for offline processing. No audio recording is saved. The optional wake phrase filters transcripts on the hub after capture. Missing voices give text only.</p>
+<fieldset><legend>Conversation</legend>
+<label>Speaker <select id="agent"><option value="nicole">Nicole</option><option value="commander">Commander</option></select></label>
+<label>Language <select id="language"><option>auto</option><option>en</option><option>ur</option><option>sd</option></select></label>
+<label>Style <select id="style"></select></label>
+<label>Speed <input type="number" id="speed" value="1" min=".8" max="1.25" step=".05"></label>
+<label>Pause before reply (ms) <input type="number" min="300" max="1300" step="20" id="hold" value="640"></label>
+<label>Wake prefix <input id="wake" maxlength="32"></label>
+<label><input id="remember" type="checkbox" checked>Keep two turns in memory until stop</label>
+</fieldset>
+<button id="listen">Enable mic / reconnect</button><button id="mute">Mute</button><button id="interrupt">Interrupt</button><button id="stop">Stop &amp; clear</button>
+<form><input id="text" aria-label="Typed turn" maxlength="1000" placeholder="Or type a message" required><button>Send</button></form>
+<fieldset><legend>One report round with Commander</legend>
+<label>Mission ID <input type="number" min="1" id="mission"></label>
+<label>Specialists (up to five)<br><select id="meeting" multiple></select></label>
+<label>Owner decision <input id="decision" maxlength="200"></label>
+<label>Action note <input id="action" maxlength="200"></label>
+<button id="round">Read reports</button>
+</fieldset>
+<pre id="log" aria-live="polite"></pre>
+<script type="module">
+import {LiveSession} from './client.mjs';
+const el = id=>document.getElementById(id);
+const {csrf} = await (await fetch('/api/session')).json();
+for (const style of 'professional confident calm excited humour sarcasm caring disappointed sad crying'.split(' ')) el('style').add(new Option(style));
+const session = new LiveSession(csrf, e=>{
+  if (e.type==='mic') el('mic').textContent='Microphone '+e.state;
+  else if(e.type==='ended') {
+    for(const id of ['log','text','decision','action','wake']) {
+      if(id==='log') el(id).textContent='';
+      else el(id).value='';
+    }
+  } else if (!['interrupted','done'].includes(e.type)) {
+    const line=e.text ? (e.agent||e.type)+' · '+e.text : JSON.stringify(e);
+    el('log').textContent=(el('log').textContent+line+'\n').slice(-10000);
+  }
+}, ()=>Object.fromEntries(['agent','language','style','speed','hold','wake','remember'].map(id=>[id,id==='remember'?el(id).checked:id==='hold'?+el(id).value:el(id).value])));
+for(const id of ['listen','mute','interrupt','stop']) el(id).onclick=()=>session[id]();
+el('remember').onchange=()=>{session.interrupt();session.history=[]};
+document.querySelector('form').onsubmit=e=>{e.preventDefault(); session.turn({text:el('text').value});el('text').value=''};
+el('round').onclick=()=>{
+  const participants=Array.from(el('meeting').selectedOptions,o=>o.value);
+  if(!participants.length||participants.length>5) return;
+  session.turn({participants,mission:+el("mission").value,notes:{decisions:[el('decision').value].filter(Boolean),actions:[el('action').value].filter(Boolean)}});
+};
+const {assignments}=await (await fetch('/api/voice')).json();
+for(const {agent} of assignments) if(agent!=='commander') for(const id of ['agent','meeting']) el(id).add(new Option(agent));
+</script></html>
