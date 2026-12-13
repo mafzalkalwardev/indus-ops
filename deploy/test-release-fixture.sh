@@ -56,8 +56,11 @@ require('./lib/shared');
 require('./data/payload');
 module.exports = 'noop';
 EOF
+cp -r "$DEST/node_modules/nodemailer" "$SRC/mail"
+echo '{"name":"nodemailer","version":"1.0.0"}' > "$SRC/mail/package.json"
+tar -C "$SRC" -czf "$SRC/mail.tgz" mail
 cat > "${SRC}/package.json" <<'EOF'
-{ "name": "indus-release-fixture", "private": true, "dependencies": { "noop": "file:./noop" }, "scripts": { "test": "node -e \"process.exit(0)\"" } }
+{ "name": "indus-release-fixture", "private": true, "dependencies": { "noop": "file:./noop", "nodemailer":"file:./mail.tgz" }, "scripts": { "test": "node -e \"process.exit(0)\"" } }
 EOF
 (cd "${SRC}" && npm install --package-lock-only --ignore-scripts)
 printf 'new-code\n' > "${SRC}/version.txt"
@@ -107,6 +110,26 @@ grep -F -q 'shared/llm.sqlite' "${list}"
 grep -F -q 'node_modules/old/index.js' "${list}"
 rm -f "${list}"
 
+# An incomplete RC3/4-style tree cannot be sealed, even if its outer tar is valid.
+cp -a "$DEST" "$WORK/incomplete"
+mv "$WORK/incomplete/node_modules/nodemailer/lib/shared" "$WORK/omitted"
+mkdir "$WORK/rejected"
+if python3 "$ROOT/deploy/release-tree.py" seal "$WORK/incomplete" "$WORK/rejected"; then exit 1; fi
+
+# Refuse unknown IDs, old archives and corruption before the stop marker appears.
+for invalid in ../escape 20260101T000000Z 20260102T000000Z; do
+  if [[ "$invalid" != ../escape ]]; then
+    cp -a "$BACKUP/$stamp" "$BACKUP/$invalid"
+    if [[ "$invalid" == 20260101* ]]; then
+      mv "$BACKUP/$invalid/manifest.json" "$WORK/removed-manifest"
+    else
+      echo damaged >> "$BACKUP/$invalid/install.tgz"
+    fi
+  fi
+  if bash "$ROOT/deploy/release-rc1.sh" --rollback "$invalid"; then exit 1; fi
+  [[ ! -e "$DEST/.stopped-units" && $(cat "$DEST/version.txt") == new-code ]]
+done
+
 printf 'newer-approval\n' > "${DEST}/data/approvals.sqlite"
 bash "${ROOT}/deploy/release-rc1.sh" --rollback "${stamp}"
 [[ "$(cat "${DEST}/data/approvals.sqlite")" == "newer-approval" ]]
@@ -122,7 +145,7 @@ INDUS_FAIL_RESTORE=1 bash "${ROOT}/deploy/release-rc1.sh" --rollback "${stamp}"
 code=$?
 set -e
 [[ "${code}" -ne 0 ]]
-[[ ! -f "${DEST}/.stopped-units" ]]
+[[ -f "${DEST}/.stopped-units" ]]
 [[ "$(cat "${DEST}/version.txt")" == "old-code" ]]
 
 rm -f "${WORK}/health/indus-ops"

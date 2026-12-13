@@ -51,31 +51,9 @@ fi
 fixture() { [[ "${INDUS_FIXTURE:-}" == "1" ]]; }
 direct() { [[ "${INDUS_DIRECT_START:-}" == "1" ]]; }
 
-# Anchored to the transfer root. An unanchored "shared" or "data" also matches
-# nodemailer/lib/shared and other files inside installed packages.
-PERSIST_EXCLUDES=(
-  --exclude '/shared/'
-  --exclude '/data/'
-  --exclude '/.env'
-  --exclude '/indus-*/data/'
-)
-# Source sync skips dependency trees, then copy_node_modules copies each one
-# with no excludes. Rollback does not use SOURCE_EXCLUDES.
-SOURCE_EXCLUDES=(
-  "${PERSIST_EXCLUDES[@]}"
-  --exclude '/.git/'
-  --exclude '/node_modules/'
-  --exclude '/*/node_modules/'
-)
-
-unit_args() {
-  local args=() name
-  for name in "${UNITS[@]}"; do args+=("${name}.service"); done
-  printf '%s\n' "${args[@]}"
-}
-
 stop_units() {
   if fixture; then
+    [[ ! -L "$DEST/.stopped-units" ]] || exit 1
     printf '%s\n' "${UNITS[@]}" > "${DEST}/.stopped-units"
     return
   fi
@@ -129,53 +107,6 @@ start_units() {
   systemctl start "${args[@]}"
 }
 
-copy_node_modules() {
-  # npm does not hoist every production package. Nodemailer 10.6.6 lives in
-  # indus-bot-core/node_modules because Mailparser still has its own copy.
-  # The new trees are built in a root-only directory, then moved into place.
-  # rsync never writes at the destination path, so a service-user symlink
-  # cannot receive the copy. mv -T will not follow that symlink.
-  local from="$1" to="$2" rel scratch parent dest attempt ok part
-  scratch="$(mktemp -d)" || return 1
-  chmod 700 "${scratch}" || { rm -rf "${scratch}"; return 1; }
-  # This function is called as `if ! copy_node_modules`, which disables set -e.
-  # Every scratch copy is checked before any destination tree is removed.
-  while IFS= read -r rel; do
-    [[ -n "${rel}" ]] || continue
-    mkdir -p "${scratch}/${rel}" || { rm -rf "${scratch}"; return 1; }
-    rsync -a "${from}/${rel}/" "${scratch}/${rel}/" || { rm -rf "${scratch}"; return 1; }
-  done < <(cd "${from}" && find . -type d -name node_modules -prune -printf '%P\n')
-  while IFS= read -r rel; do
-    [[ -n "${rel}" ]] || continue
-    parent="${to}"
-    local IFS=/
-    read -ra parts <<< "${rel}"
-    unset IFS
-    local i
-    for ((i = 0; i < ${#parts[@]} - 1; i++)); do
-      part="${parts[$i]}"
-      if [[ -L "${parent}/${part}" ]]; then
-        echo "Refusing to copy through a symlink at ${parent}/${part}." >&2
-        rm -rf "${scratch}"
-        return 1
-      fi
-      if [[ ! -d "${parent}/${part}" ]]; then
-        mkdir "${parent}/${part}" || { rm -rf "${scratch}"; return 1; }
-      fi
-      parent="${parent}/${part}"
-    done
-    # Open the parent directory itself. A symlink swapped in for that parent
-    # fails the open instead of receiving the root rm or mv.
-    if ! python3 "${SCRIPT_DIR}/place-nofollow.py" "${parent}" "${parts[-1]}" "${scratch}/${rel}"; then
-      echo "Could not place ${rel} without following a symlink." >&2
-      rm -rf "${scratch}"
-      return 1
-    fi
-  done < <(cd "${scratch}" && find . -type d -name node_modules -prune -printf '%P\n')
-  rm -rf "${scratch}"
-  return 0
-}
-
 verify_dependencies() {
   local root="$1" dir found=0 failures=0
   while IFS= read -r dir; do
@@ -185,7 +116,7 @@ verify_dependencies() {
       if [[ ! -d "${dir}/lib/shared" ]]; then
         echo "Missing ${dir}/lib/shared." >&2
         failures=1
-      elif ! node -e "require(process.argv[1])" "${dir}/lib/nodemailer.js"; then
+      elif ! node -e "require(process.argv[1]); require(process.argv[2])" "${dir}/lib/nodemailer.js" "${dir}/lib/mailer/index.js"; then
         echo "Could not load ${dir}/lib/nodemailer.js." >&2
         failures=1
       fi
@@ -213,72 +144,7 @@ verify_dependencies() {
 
 check_runtime() {
   local root="$1"
-  node "${SRC}/deploy/check-runtime.mjs" "${root}"
-}
-
-lock_backup() {
-  local dir="$1"
-  chmod 700 "${dir}"
-  chmod 700 "${BACKUP_ROOT}"
-  find "${dir}" -type d -exec chmod 700 {} +
-  find "${dir}" -type f -exec chmod 600 {} +
-  if [[ "$(id -u)" -eq 0 ]]; then
-    chown -R root:root "${BACKUP_ROOT}" "${dir}"
-  fi
-}
-
-verify_archive() {
-  local dir="$1" list status
-  list="$(mktemp)"
-  chmod 600 "${list}"
-  if ! sha256sum -c "${dir}/install.tgz.sha256"; then
-    rm -f "${list}"
-    echo "Backup checksum did not match." >&2
-    return 1
-  fi
-  # Write the full listing first. Piping tar into grep -q closes the pipe early
-  # and tar exits 141 under pipefail even when the archive is valid.
-  tar -tzf "${dir}/install.tgz" > "${list}"
-  status=$?
-  if [[ "${status}" -ne 0 ]]; then
-    rm -f "${list}"
-    echo "Backup archive could not be listed (exit ${status})." >&2
-    return 1
-  fi
-  local missing=0
-  grep -E -q '(^|/)\.env$' "${list}" || missing=1
-  grep -E -q '(^|/)shared/' "${list}" || missing=1
-  grep -E -q 'shared/llm\.sqlite' "${list}" || missing=1
-  grep -E -q 'node_modules/' "${list}" || missing=1
-  grep -E -q '(^|/)data/' "${list}" || missing=1
-  rm -f "${list}"
-  if [[ "${missing}" -ne 0 ]]; then
-    echo "Backup is missing .env, shared/llm.sqlite, node_modules, or data." >&2
-    return 1
-  fi
-  return 0
-}
-
-snapshot_install() {
-  local dir="$1"
-  if ! mkdir -p "${dir}"; then
-    echo "Could not create ${dir}." >&2
-    return 1
-  fi
-  lock_backup "${dir}"
-  if ! tar -C "${DEST}" -czf "${dir}/install.tgz" .; then
-    echo "Could not write the backup archive." >&2
-    return 1
-  fi
-  if ! sha256sum "${dir}/install.tgz" > "${dir}/install.tgz.sha256"; then
-    echo "Could not write the backup checksum." >&2
-    return 1
-  fi
-  lock_backup "${dir}"
-  if ! verify_archive "${dir}"; then
-    return 1
-  fi
-  return 0
+  node "${SCRIPT_DIR}/check-runtime.mjs" "${root}"
 }
 
 health_one() {
@@ -307,6 +173,10 @@ health_one() {
 }
 
 health_all() {
+  if fixture && [[ "${INDUS_PROBE_FLEET:-}" == 1 ]]; then
+    python3 "$SCRIPT_DIR/test-fleet.py" "$DEST"
+    return $?
+  fi
   local failed=0 i
   for i in "${!UNITS[@]}"; do
     if ! health_one "${UNITS[$i]}" "${PORTS[$i]}" "${i}"; then
@@ -317,190 +187,41 @@ health_all() {
   return "${failed}"
 }
 
-refuse_symlink_parent() {
-  local cursor
-  cursor="$(dirname "$1")"
-  while [[ "${cursor}" != "/" && "${cursor}" != "." ]]; do
-    if [[ -L "${cursor}" ]]; then
-      echo "Refusing to restore through a symlink at ${cursor}." >&2
-      return 1
-    fi
-    cursor="$(dirname "${cursor}")"
-  done
-}
+tree() { python3 "$SCRIPT_DIR/release-tree.py" "$@"; }
 
-replace_file() {
-  local src="$1" dest="$2" attempt stage
-  refuse_symlink_parent "${dest}" || return 1
-  if [[ -L "${src}" || ! -f "${src}" ]]; then
-    echo "Refusing to restore ${src} because it is not a regular file." >&2
-    return 1
-  fi
-  stage="$(mktemp)" || return 1
-  if ! cp -a "${src}" "${stage}"; then
-    rm -f "${stage}"
-    return 1
-  fi
-  if [[ -s "${src}" && ! -s "${stage}" ]]; then
-    rm -f "${stage}"
-    echo "Refusing to replace ${dest} with an empty copy." >&2
-    return 1
-  fi
-  if ! python3 "${SCRIPT_DIR}/place-nofollow.py" "$(dirname "${dest}")" "$(basename "${dest}")" "${stage}"; then
-    rm -f "${stage}"
-    echo "Could not place ${dest} without following a symlink." >&2
-    return 1
-  fi
-  if [[ -L "${dest}" || ! -f "${dest}" ]]; then
-    echo "Refusing a symlink at ${dest}." >&2
-    return 1
-  fi
-}
-
-replace_tree() {
-  local src="$1" dest="$2" attempt stage
-  refuse_symlink_parent "${dest}" || return 1
-  if [[ -L "${src}" || ! -d "${src}" ]]; then
-    echo "Refusing to restore ${src} because it is not a real directory." >&2
-    return 1
-  fi
-  stage="$(mktemp -d)" || return 1
-  if ! cp -a "${src}" "${stage}/tree"; then
-    rm -rf "${stage}"
-    return 1
-  fi
-  if [[ ! -d "${stage}/tree" ]]; then
-    rm -rf "${stage}"
-    echo "Refusing to replace ${dest} before the copy exists." >&2
-    return 1
-  fi
-  if ! python3 "${SCRIPT_DIR}/place-nofollow.py" "$(dirname "${dest}")" "$(basename "${dest}")" "${stage}/tree"; then
-    rm -rf "${stage}"
-    echo "Could not place ${dest} without following a symlink." >&2
-    return 1
-  fi
-  rm -rf "${stage}"
-  if [[ -L "${dest}" || ! -d "${dest}" ]]; then
-    echo "Refusing a symlink at ${dest}." >&2
-    return 1
-  fi
-}
-
-restore_code() {
-  local archive="$1" tmp
-  tmp="$(mktemp -d)"
-  tar -C "${tmp}" -xzf "${archive}"
-  # Code and the dependency set that was tested with it. Leave the install's
-  # own data, shared, and .env unless the operator asks to restore those too.
-  # Excludes are anchored so nodemailer/lib/shared and package data directories
-  # are restored with the rest of node_modules.
-  if [[ -L "${DEST}" ]]; then
-    echo "Refusing to restore through a symlink at ${DEST}." >&2
-    rm -rf "${tmp}"
-    return 1
-  fi
-  # Place each entry without following a directory symlink. rsync would write
-  # and delete through one that the service user swapped in before this copy.
-  if ! python3 "${SCRIPT_DIR}/place-nofollow.py" --merge restore "${tmp}" "${DEST}"; then
-    rm -rf "${tmp}"
-    return 1
-  fi
-  if [[ "${INDUS_FAIL_RESTORE:-}" == "1" ]]; then
-    rm -rf "${tmp}"
-    echo "Simulated restore failure after the files were copied." >&2
-    return 1
-  fi
-  if ! fixture && ! verify_dependencies "${DEST}"; then
-    rm -rf "${tmp}"
-    echo "Restored dependencies are missing internal files." >&2
-    return 1
-  fi
-  if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
-    echo "Restoring data, shared, and .env from the snapshot."
-    if [[ -L "${DEST}" ]]; then
-      echo "Refusing to restore data through a symlink at ${DEST}." >&2
-      rm -rf "${tmp}"
-      return 1
-    fi
-    if [[ -e "${tmp}/.env" ]] && ! replace_file "${tmp}/.env" "${DEST}/.env"; then
-      rm -rf "${tmp}"
-      return 1
-    fi
-    if [[ -e "${tmp}/shared" ]] && ! replace_tree "${tmp}/shared" "${DEST}/shared"; then
-      rm -rf "${tmp}"
-      return 1
-    fi
-    if [[ -e "${tmp}/data" ]] && ! replace_tree "${tmp}/data" "${DEST}/data"; then
-      rm -rf "${tmp}"
-      return 1
-    fi
-    local bot name botdest
-    for bot in "${tmp}"/indus-*; do
-      [[ -d "${bot}/data" && ! -L "${bot}" && ! -L "${bot}/data" ]] || continue
-      name="$(basename "${bot}")"
-      botdest="${DEST}/${name}"
-      if [[ -L "${botdest}" ]]; then
-        echo "Refusing to restore data through a symlink at ${botdest}." >&2
-        rm -rf "${tmp}"
-        return 1
-      fi
-      if [[ ! -d "${botdest}" ]] && ! mkdir "${botdest}"; then
-        rm -rf "${tmp}"
-        return 1
-      fi
-      if ! replace_tree "${bot}/data" "${botdest}/data"; then
-        rm -rf "${tmp}"
-        return 1
-      fi
+smoke() {
+  verify_dependencies "$1" || return 1
+  if ! fixture || [[ "${INDUS_PROBE_FLEET:-}" == 1 || -f "$1/indus-ops/src/index.ts" ]]; then
+    local service
+    for service in "${UNITS[@]}"; do
+      [[ -f "$1/$service/src/index.ts" ]] || { echo "Missing $service entry point." >&2; return 1; }
     done
+    check_runtime "$1" || return 1
   fi
-  rm -rf "${tmp}"
 }
 
-# The fleet was already stopped. A failed restore must still start it again.
-# The exit status stays nonzero so the operator knows the restore did not verify.
-abort_with_services() {
-  echo "$1" >&2
-  echo "Starting the 20 services again so they are not left stopped." >&2
-  start_units || true
-  exit 1
-}
-
-if [[ -n "${VERIFY_ONLY}" ]]; then
-  if ! verify_archive "${VERIFY_ONLY}"; then
-    exit 1
-  fi
+if [[ -n "$VERIFY_ONLY" ]]; then
+  verify_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$verify_dir"' EXIT
+  tree unpack "$VERIFY_ONLY" "$verify_dir/root"
   echo "Archive verified."
   exit 0
 fi
 
-if [[ -n "${ROLLBACK}" ]]; then
-  ARCHIVE="${BACKUP_ROOT}/${ROLLBACK}/install.tgz"
-  [[ -f "${ARCHIVE}" ]] || { echo "Backup not found: ${ARCHIVE}" >&2; exit 1; }
-  verify_archive "${BACKUP_ROOT}/${ROLLBACK}"
-  stop_units
-  if ! restore_code "${ARCHIVE}"; then
-    abort_with_services "Rollback could not restore a complete dependency tree."
-  fi
-  start_units
-  if ! health_all; then
-    echo "Health failed after rollback. Starting the 20 services once more." >&2
-    stop_units || true
-    start_units
-    if ! health_all; then
-      if direct && [[ -d "${DEST}/.run" ]]; then
-        tail -n 40 "${DEST}/.run/"*.log >&2 || true
-      fi
-      echo "Rollback restored code, but a service health check failed." >&2
-      exit 1
-    fi
-  fi
-  if [[ "${ROLLBACK_DATA}" -eq 1 ]]; then
-    echo "Rolled back code, dependencies, data, shared, and .env from ${ROLLBACK}."
-  else
-    echo "Rolled back code and dependencies from ${ROLLBACK}. Current data, shared, and .env were kept."
-  fi
-  exit 0
+if (( EUID == 0 )) && { fixture || direct; }; then
+  echo "Direct and fixture execution require a non-root user." >&2
+  exit 1
+fi
+[[ "$DEST" = /* && "$DEST" != / && "$(realpath -e "$DEST")" == "$DEST" ]]
+[[ "$BACKUP_ROOT" = /* && "$BACKUP_ROOT" != / && "$(realpath -m "$BACKUP_ROOT")" == "$BACKUP_ROOT" ]]
+[[ "$BACKUP_ROOT/" != "$DEST/"* && "$DEST/" != "$BACKUP_ROOT/"* ]]
+[[ -f "$DEST/.env" && ! -L "$DEST/.env" ]]
+if [[ -n "$ROLLBACK" ]]; then
+  (( APPLY == 0 )) || exit 2
+  [[ "$ROLLBACK" =~ ^[0-9]{8}T[0-9]{6}Z(-[a-zA-Z0-9]+)?$ ]] || exit 2
+elif (( ROLLBACK_DATA )); then
+  echo "--rollback-data requires --rollback" >&2
+  exit 2
 fi
 
 if [[ "$(id -u)" -ne 0 ]] && ! fixture && ! direct; then
@@ -509,13 +230,13 @@ if [[ "$(id -u)" -ne 0 ]] && ! fixture && ! direct; then
 fi
 
 echo "Preflight"
-if ! fixture && ! direct; then
+if ! fixture && ! direct && [[ -z "$ROLLBACK" ]]; then
   command -v node >/dev/null
   node -e 'const major=Number(process.versions.node.split(".")[0]); if (major<22) { console.error("Node.js 22 is required, found "+process.version); process.exit(1); }'
   [[ -f "${DEST}/.env" ]] || { echo "Missing ${DEST}/.env. This script will not create credentials." >&2; exit 1; }
-  python3 - <<PY
-import os
-path="${DEST}/.env"
+  python3 - "$DEST/.env" <<'PY'
+import os, sys
+path=sys.argv[1]
 mode=os.stat(path).st_mode & 0o777
 if mode & 0o077:
     raise SystemExit(f"{path} is readable by group or others ({oct(mode)}). Fix with chmod 600 before continuing.")
@@ -541,142 +262,121 @@ fi
 [[ -d "${DEST}/shared" ]] || { echo "Missing ${DEST}/shared. Refusing to continue." >&2; exit 1; }
 echo "Preflight passed."
 
-if [[ "${APPLY}" -ne 1 ]]; then
+if [[ "$APPLY" -ne 1 && -z "$ROLLBACK" ]]; then
   echo "Dry run only. Re-run with --apply after this commit is tagged ${RELEASE_TAG}."
   exit 0
 fi
 
-if [[ -z "${SRC}" || ! -f "${SRC}/package.json" ]]; then
-  echo "Set INDUS_SRC to the cloned ${RELEASE_TAG} directory." >&2
-  exit 1
-fi
-if ! fixture && [[ ! -d "${SRC}/.git" ]]; then
-  echo "INDUS_SRC must be a git checkout so the release tag can be verified." >&2
-  exit 1
-fi
-if [[ -d "${SRC}/.git" ]]; then
-  actual="$(git -C "${SRC}" rev-parse HEAD)"
-  tagged="$(git -C "${SRC}" rev-parse "${RELEASE_TAG}^{commit}")"
-  if [[ "${actual}" != "${tagged}" ]]; then
-    echo "HEAD ${actual} is not ${RELEASE_TAG} (${tagged}). Refusing to deploy." >&2
+umask 077
+mkdir -p "$BACKUP_ROOT"
+[[ -O "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]]
+chmod 700 "$BACKUP_ROOT"
+exec 9<"$BACKUP_ROOT"
+flock -n 9 || { echo "Release already in progress." >&2; exit 1; }
+WORK="$(mktemp -d "$(dirname "$DEST")/.indus-release.XXXXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+STAGE="$WORK/stage"
+if [[ -n "$ROLLBACK" ]]; then
+  tree unpack "$BACKUP_ROOT/$ROLLBACK" "$STAGE"
+  smoke "$STAGE"
+else
+  if [[ -z "${SRC}" || ! -f "${SRC}/package.json" ]]; then
+    echo "Set INDUS_SRC to the cloned ${RELEASE_TAG} directory." >&2
     exit 1
   fi
-  echo "Pinned ${RELEASE_TAG} at ${actual}."
+  if ! fixture && [[ ! -e "${SRC}/.git" ]]; then
+    echo "INDUS_SRC must be a git checkout so the release tag can be verified." >&2
+    exit 1
+  fi
+  if [[ -e "${SRC}/.git" ]]; then
+    actual="$(git -C "${SRC}" rev-parse HEAD)"
+    tagged="$(git -C "${SRC}" rev-parse "${RELEASE_TAG}^{commit}")"
+    if [[ "${actual}" != "${tagged}" ]]; then
+      echo "HEAD ${actual} is not ${RELEASE_TAG} (${tagged}). Refusing to deploy." >&2
+      exit 1
+    fi
+    echo "Pinned ${RELEASE_TAG} at ${actual}."
+  fi
+
+  mkdir "$STAGE"
+  if [[ -e "$SRC/.git" ]]; then
+    git -C "$SRC" archive "$actual" | tar -x -C "$STAGE"
+  else
+    python3 "$SCRIPT_DIR/place-nofollow.py" --merge upgrade "$SRC" "$STAGE"
+  fi
+  echo "Installing and testing the release before production is stopped."
+  if ! (cd "${STAGE}" && npm ci && npm test); then
+    echo "The staged release failed install or tests. Production was not stopped." >&2
+    exit 1
+  fi
+  if ! (cd "${STAGE}" && npm prune --omit=dev); then
+    echo "Could not drop development packages from the staged install. Production was not stopped." >&2
+    exit 1
+  fi
+  if ! smoke "$STAGE"; then
+    echo "Pruned install cannot resolve runtime imports. Production was not stopped." >&2
+    exit 1
+  fi
 fi
 
-STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}" || true' EXIT
-rsync -a "${SOURCE_EXCLUDES[@]}" "${SRC}/" "${STAGE}/"
-echo "Installing and testing the release before production is stopped."
-if ! (cd "${STAGE}" && npm ci && npm test); then
-  echo "The staged release failed install or tests. Production was not stopped." >&2
-  exit 1
+# Work only in an operator-private sibling. The fleet stays on the old tree
+# until the complete candidate and a usable recovery source have both passed.
+backup="$(mktemp -d "$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")"
+policy=upgrade
+if [[ -n "$ROLLBACK" ]]; then
+  policy=restore
+  if (( ROLLBACK_DATA )); then policy=restore-data; fi
 fi
-if ! (cd "${STAGE}" && npm prune --omit=dev); then
-  echo "Could not drop development packages from the staged install. Production was not stopped." >&2
-  exit 1
-fi
-if ! fixture && ! check_runtime "${STAGE}"; then
-  echo "Pruned install cannot resolve runtime imports. Production was not stopped." >&2
-  exit 1
-fi
-
-LOCK_FILE="${BACKUP_ROOT}/deploy.lock"
-mkdir -p "${BACKUP_ROOT}"
-chmod 700 "${BACKUP_ROOT}"
-exec 9>"${LOCK_FILE}"
-if ! flock -n 9; then
-  echo "Another INDUS upgrade holds ${LOCK_FILE}." >&2
-  exit 1
-fi
-
-echo "Stopping the 20 INDUS services."
 stop_units
-
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP="${BACKUP_ROOT}/${STAMP}"
-mkdir -p "${BACKUP_ROOT}"
-chmod 700 "${BACKUP_ROOT}"
-if [[ "$(id -u)" -eq 0 ]]; then
-  chown root:root "${BACKUP_ROOT}"
-fi
-if ! snapshot_install "${BACKUP}"; then
-  echo "Backup failed. Starting services again." >&2
-  start_units
-  exit 1
-fi
-echo "Backup verified: ${BACKUP}"
-echo "Rollback without replacing newer data: sudo INDUS_SRC=${SRC} bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
-
-recover_copy() {
-  echo "Copy failed. Restoring the code and dependencies from ${STAMP}, then starting services." >&2
-  if ! restore_code "${BACKUP}/install.tgz"; then
-    abort_with_services "Could not restore a complete dependency tree."
-  fi
-  start_units || true
-  exit 1
-}
-
-if [[ "${INDUS_FAIL_AFTER_SNAPSHOT:-}" == "1" ]]; then
-  echo "Simulated copy failure after the verified snapshot." >&2
-  recover_copy
-fi
-
-if [[ -L "${DEST}" ]]; then
-  echo "Refusing to copy through a symlink at ${DEST}." >&2
-  recover_copy
-fi
-# Place each entry without following a directory symlink. rsync would write
-# and delete through one that the service user swapped in before this copy.
-if ! python3 "${SCRIPT_DIR}/place-nofollow.py" --merge upgrade "${STAGE}" "${DEST}"; then
-  recover_copy
-fi
-if ! copy_node_modules "${STAGE}" "${DEST}"; then
-  recover_copy
-fi
-if ! fixture && ! check_runtime "${DEST}"; then
-  echo "Copied install cannot resolve runtime imports." >&2
-  recover_copy
-fi
-if ! fixture && ! verify_dependencies "${DEST}"; then
-  echo "Copied dependencies are missing internal files." >&2
-  recover_copy
-fi
-if [[ "$(id -u)" -eq 0 ]]; then
-  owner="$(stat -c '%u:%g' "${DEST}/.env")"
-  find "${DEST}" \
-    \( -path "${DEST}/shared" -o -path "${DEST}/shared/*" \
-       -o -path "${DEST}/data" -o -path "${DEST}/data/*" \
-       -o -path "${DEST}/.env" \
-       -o -path "${DEST}/indus-*/data" -o -path "${DEST}/indus-*/data/*" \) -prune \
-    -o -exec chown --no-dereference "${owner}" {} +
-fi
-echo "Code and tested dependencies copied. The install's shared/, data, and .env were not replaced."
-
-# Test seam. A command here runs after the copy and before startup so a
-# rehearsal can prove that a failed start restores the previous tree.
-if [[ -n "${INDUS_BREAK_AFTER_COPY:-}" ]]; then
-  echo "Breaking the copied tree before startup." >&2
-  bash -c "${INDUS_BREAK_AFTER_COPY}"
-fi
-
-start_units
-if ! health_all; then
-  if direct && [[ -d "${DEST}/.run" ]]; then
-    tail -n 30 "${DEST}/.run/"*.log >&2 || true
-  fi
-  echo "A service failed its health check. Restoring code and dependencies, then starting again." >&2
-  stop_units || true
-  if ! restore_code "${BACKUP}/install.tgz"; then
-    abort_with_services "Could not restore a complete dependency tree."
-  fi
-  start_units || true
-  if ! health_all; then
-    echo "Services are still unhealthy after restoring the snapshot." >&2
+if [[ -z "$ROLLBACK" ]]; then
+  if ! tree seal "$DEST" "$backup" || ! tree unpack "$backup" "$WORK/verified" ||
+     ! smoke "$WORK/verified"; then
+    echo "No verified backup. Original tree unchanged. Inspect $backup." >&2
+    start_units && health_all || echo "Original fleet unhealthy." >&2
     exit 1
   fi
-  echo "Restored the previous code and dependencies. The current data was kept." >&2
+  echo "Backup verified: $backup"
+else
+  # Manual rescue must also work when the current installation cannot boot.
+  rmdir "$backup"
+  backup="$BACKUP_ROOT/$ROLLBACK"
+fi
+if [[ "${INDUS_FAIL_AFTER_SNAPSHOT:-}" == 1 ]] ||
+   ! tree prepare "$STAGE" "$DEST" "$WORK/new" "$policy" ||
+   ! smoke "$WORK/new"; then
+  echo "Preparation failed before exchange. Original tree retained." >&2
+  start_units && health_all || echo "Original fleet unhealthy." >&2
   exit 1
 fi
-echo "All 20 services answered /healthz."
-echo "Rollback without touching newer data: sudo INDUS_SRC=${SRC} bash ${SRC}/deploy/release-rc1.sh --rollback ${STAMP}"
+
+# Keep both trees if any step after this point fails unexpectedly.
+trap 'echo "Inspect recovery trees in $WORK and snapshot $backup" >&2' EXIT
+tree exchange "$DEST" "$WORK/new"
+if fixture && [[ "${INDUS_FAIL_RESTORE:-}" == 1 ]]; then
+  echo "Injected restore failure. Fleet remains stopped." >&2
+  exit 1
+fi
+if fixture && [[ "${INDUS_BREAK_STARTUP:-}" == 1 ]]; then
+  mv "$DEST/indus-ops/src/index.ts" "$DEST/indus-ops/src/index.disabled"
+fi
+if ! start_units || ! health_all; then
+  echo "Startup failed. Stopping the candidate." >&2
+  stop_units
+  if [[ -n "$ROLLBACK" ]]; then
+    echo "Rollback unhealthy. Fleet remains stopped." >&2
+    exit 1
+  fi
+  # Preserve state created during startup. Never restore an older DB implicitly.
+  tree prepare "$WORK/verified" "$DEST" "$WORK/recovery" restore
+  smoke "$WORK/recovery"
+  tree exchange "$DEST" "$WORK/recovery"
+  if ! start_units || ! health_all; then
+    stop_units
+    echo "Recovery unhealthy. Fleet remains stopped." >&2
+    exit 1
+  fi
+  echo "Restored previous release. All 20 health checks passed." >&2
+  exit 1
+fi
+trap 'rm -rf -- "$WORK"' EXIT
+echo "All 20 health checks passed. Recovery ID: ${backup##*/}"
