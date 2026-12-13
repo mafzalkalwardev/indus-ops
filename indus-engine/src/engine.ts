@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { commanderVoice, speechAdapters, voiceAssignments } from './adapters';
 import { readEngineHardware, type EngineHardware, type HardwareProbe } from './hardware';
 import { resolveRoots, type EngineRoots } from './home';
+import { openIntelligence } from './intelligence';
+import { registry } from './personality';
 import { reportModels } from './models';
 
 const contractPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'contract', 'indus-ai-os.json');
@@ -35,6 +37,8 @@ export function createEngine(env: NodeJS.ProcessEnv = process.env, probe: Hardwa
   const hardware: EngineHardware = readEngineHardware(probe);
   return {
     roots,
+    personalities: registry(),
+    intelligence: (workspace: string, key: Buffer) => openIntelligence(roots.dataRoot, workspace, key),
     hardware,
     contract: loadContract(),
     voices: voiceAssignments(),

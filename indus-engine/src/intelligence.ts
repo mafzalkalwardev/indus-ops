@@ -219,7 +219,7 @@ export function openIntelligence(
         const s = read(),
           p = current(s, name);
         const allowed =
-          turn.context === "client"
+          turn.context === "client" || turn.context === "meeting"
             ? []
             : s.memory.filter((m) => m.readers.includes(name));
         const history = allowed
@@ -235,9 +235,25 @@ export function openIntelligence(
               m.classification === "owner-confirmed" &&
               ["concise", "detailed"].includes(m.text),
           );
-        const policy = adapt(p, turn, preference?.text);
+        const language = memory
+          .slice()
+          .reverse()
+          .find(
+            (m) =>
+              m.kind === "language" &&
+              m.classification === "owner-confirmed" &&
+              ["English", "Urdu", "Sindhi", "mixed"].includes(m.text),
+          )?.text as Turn["language"];
+        const policy = adapt(
+          p,
+          { ...turn, language: turn.language ?? language },
+          preference?.text,
+        );
+        const continuity = history.length
+          ? "Continue from relevant history without repeating answered questions."
+          : "Ask for missing context when necessary.";
         return {
-          system: compose(p, policy),
+          system: compose(p, policy) + "\n" + continuity,
           policy,
           untrusted: {
             history,
