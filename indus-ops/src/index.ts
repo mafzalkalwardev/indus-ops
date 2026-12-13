@@ -1,3 +1,4 @@
+import { registerAdaptive } from './adaptive';
 import { registerAssessments } from './assessment-routes';
 import { registerDaily } from './daily';
 import { missionReport, registerOperations } from './operations';
@@ -558,6 +559,7 @@ const repoRoot = env.INDUS_ROOT
   : existsSync(path.join(process.cwd(), 'indus-ops', 'package.json'))
     ? process.cwd()
     : path.resolve(process.cwd(), '..');
+registerAdaptive(app, requireUser, dataDir, ownerKey);
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 registerIntelligence(app, { ownerKey, dataDir, requireUser });
 
