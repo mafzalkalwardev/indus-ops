@@ -1,3 +1,4 @@
+import { commandNav, commandStyles } from '../../indus-bot-core/src/identity';
 import path from 'node:path';
 import { createBotService, type BotDeps } from '@indus/bot-core';
 import { backoffMs, canStart, dueJobs, followingRun, reconcile, type SchedJob } from './engine';
@@ -277,9 +278,11 @@ function page(): string {
   .empty { color:var(--muted); }
   @media (max-width:700px) { .job { grid-template-columns:1fr; } header, main { padding-left:14px; padding-right:14px; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
+${commandStyles}
 </style></head>
 <body>
-<header><div><p class="mark">INDUS · TIME</p><h1>Scheduler</h1><a href="/">Back to INDUS Ops</a></div>
+  ${commandNav('scheduler')}
+<header><div><p class="mark">INDUS · TIME</p><h1>Scheduler</h1></div>
 <div class="row"><span class="state"><i></i><span id="state">Loading…</span></span><button id="pause" type="button">Pause all</button></div></header>
 <main><div class="lane" id="lane"><p class="empty">Loading the board…</p></div></main>
 <script>
@@ -303,7 +306,7 @@ function page(): string {
   document.getElementById('pause').onclick = async (event) => {
     const button = event.target; button.disabled = true;
     const paused = button.dataset.paused === '1';
-    try { await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() }); await load(); } finally { button.disabled = false; }
+    try { const result = await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() }); if (!result.ok) throw new Error('Scheduler control unavailable'); await load(); } catch (error) { document.getElementById('state').textContent = error.message; } finally { button.disabled = false; }
   };
   load(); setInterval(() => { if (!document.hidden) load(); }, 4000);
 </script>
