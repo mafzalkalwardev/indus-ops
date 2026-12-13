@@ -173,6 +173,8 @@ export function hubPage(): string {
     #ws {font-size:16px}
     :focus-visible {outline:2px solid var(--champagne);outline-offset:3px}
     @media(max-width:760px){#app>nav {position:static} .grid{grid-template-columns:minmax(0,1fr)} .neural-room{display:none}}
+    label.check {display:flex;align-items:center;gap:10px;color:var(--ink)}
+    label.check input {width:auto;margin:0}
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
   </style>
 </head>
@@ -203,7 +205,7 @@ export function hubPage(): string {
       leave(); leave = () => {};
       clearInterval(timer);
       const tab = (id, label, extra) => '<button type="button" data-go="'+id+'"'+(active===id?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';
-      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Agent fleet')+tab('missions','Missions')+tab('inbox','Approvals',badge())+tab('instruct','Instructions')+tab('voice','Voice')+tab('memory','Memory')+'<button type="button" id="out">Sign out</button></nav><main><div role="alert" id="failure" class="bad"></div>'+body+'</main>';
+      app.innerHTML = '<header><div class="mark">INDUS WEB AGENCY</div><h1>'+title+'</h1><p class="sub">One login. Bots stay on this machine. Nothing public leaves without an approval.</p></header><nav>'+tab('overview','Agent fleet')+tab('missions','Missions')+tab('inbox','Approvals',badge())+tab('instruct','Instructions')+tab('voice','Voice')+tab('memory','Memory')+tab('intelligence','Personality')+'<button type="button" id="out">Sign out</button></nav><main><div role="alert" id="failure" class="bad"></div>'+body+'</main>';
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => navigate(btn.dataset.go));
       const out = document.getElementById('out');
       if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
@@ -291,6 +293,7 @@ export function hubPage(): string {
     async function show(name){
       window.scrollTo(0,0);
       if (name === 'memory') return memory();
+      if (name === 'intelligence') return intelligence();
       try {
         if (name === 'inbox') return await inbox();
         if (name === 'missions') return await missions();
@@ -362,6 +365,56 @@ export function hubPage(): string {
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
         send.disabled = false;
       };
+    }
+    function intelligence(){
+      const traits = ['confidence','humour','sarcasm','expression','playfulness','professionalism','independentOpinions','breathing','formality'];
+      shell('Personality and survey', '<article><h2>Agent personalities</h2><p class="sub">Presentation settings per workspace. A change is a proposal until you approve it. Personality never changes access, facts or approvals.</p><label>Workspace<select id="iws"><option value="personal">Personal and professional</option><option value="agency">INDUS Web Agency</option><option value="carrier-directory">Carrier Directory</option><option value="transports">INDUS Transports LLC</option></select></label><label>Agent<select id="iagent"></select></label><div id="itraits" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px"></div><p><button type="button" class="primary" id="ipropose">Propose change</button> <button type="button" class="ghost" id="irollback">Restore version 1</button></p><p role="alert" class="bad" id="ierr"></p><div id="iprops"></div></article>'
+        + '<article><h2>Anonymous survey</h2><p class="sub">Coded CSV or one CSV in a ZIP, up to 1 MB. Only ballot codes and coded answers are kept. Names, emails and comments are discarded. A direction is released only with five distinct ballots. Use synthetic or privacy-reviewed data only.</p><label>File<input id="sfile" type="file" accept=".csv,.zip,text/csv,application/zip"></label><label>Mode<select id="smode"><option value="incremental">Add new ballots</option><option value="replace">Replace with a complete corrected export</option></select></label><label class="check"><input id="sconsent" type="checkbox"> Participants answered independently and I approve this import.</label><p><button type="button" class="primary" id="simport">Import</button> <button type="button" class="ghost" id="sshare">Share with Commander</button> <button type="button" class="ghost" id="sdelete">Delete survey data</button></p><p role="alert" class="bad" id="serr"></p><div id="sfind"></div></article>', 'intelligence');
+      const ws = document.getElementById('iws'), agentPick = document.getElementById('iagent');
+      let data = null;
+      const base = () => '/api/v1/workspaces/'+encodeURIComponent(ws.value);
+      function paint(){
+        const chosen = agentPick.value || 'commander';
+        agentPick.innerHTML = data.personalities.map(p => '<option value="'+esc(p.agent)+'">'+esc(p.name)+' · '+esc(p.role)+' · v'+p.version+'</option>').join('');
+        agentPick.value = data.personalities.some(p => p.agent === chosen) ? chosen : 'commander';
+        const current = data.personalities.find(p => p.agent === agentPick.value);
+        document.getElementById('itraits').innerHTML = traits.map(t => '<label>'+esc(t)+'<input type="number" min="0" max="100" step="1" data-trait="'+t+'" value="'+current.settings[t]+'"></label>').join('');
+        document.getElementById('iprops').innerHTML = data.proposals.length ? '<h2>Waiting for review</h2>' + data.proposals.map(x => '<p>'+esc(x.agent)+' · from v'+x.base+' · '+traits.filter(t => x.settings[t] !== (data.personalities.find(p => p.agent === x.agent)||{settings:{}}).settings[t]).map(t => esc(t)+' '+x.settings[t]).join(', ')+' <button type="button" class="primary" data-review="'+esc(x.id)+'" data-ok="1">Approve</button> <button type="button" class="ghost" data-review="'+esc(x.id)+'" data-ok="0">Discard</button></p>').join('') : '<p class="sub">No proposals waiting.</p>';
+        const survey = data.survey || {};
+        document.getElementById('sfind').innerHTML = '<p class="sub">Shared with: '+(survey.readers && survey.readers.length ? esc(survey.readers.join(', ')) : 'no agents')+' · Updated: '+(survey.updated ? esc(new Date(survey.updated).toLocaleString()) : 'never')+'</p>' + ((survey.findings||[]).map(f => '<p><b>'+esc(f.topic)+'</b> · '+esc(f.stance)+' · '+esc(f.classification)+', '+esc(f.confidence)+'</p>').join('') || '<p class="sub">No direction has five ballots yet.</p>');
+      }
+      async function load(path, options, errId){
+        document.getElementById('ierr').textContent = document.getElementById('serr').textContent = '';
+        const controls = app.querySelectorAll('main button, main select, main input');
+        controls.forEach(el => { el.disabled = true; });
+        try {
+          if (path) await api(base()+path, options);
+          data = await api(base()+'/intelligence');
+          paint();
+          return true;
+        } catch (e) { document.getElementById(errId || 'ierr').textContent = e.message; return false; }
+        finally { app.querySelectorAll('main button, main select, main input').forEach(el => { el.disabled = false; }); }
+      }
+      ws.onchange = () => load();
+      agentPick.onchange = () => paint();
+      document.getElementById('ipropose').onclick = () => {
+        const settings = {};
+        document.querySelectorAll('[data-trait]').forEach(input => { settings[input.dataset.trait] = Number(input.value); });
+        load('/personality/'+encodeURIComponent(agentPick.value)+'/proposals', { method:'POST', body: JSON.stringify({ settings }) });
+      };
+      document.getElementById('irollback').onclick = () => { if (confirm('Restore version 1 settings as a new version?')) load('/personality/'+encodeURIComponent(agentPick.value)+'/rollback', { method:'POST', body: JSON.stringify({ version: 1 }) }); };
+      document.getElementById('iprops').onclick = e => { const id = e.target.dataset.review; if (id) load('/proposals/'+encodeURIComponent(id), { method:'POST', body: JSON.stringify({ approve: e.target.dataset.ok === '1' }) }); };
+      document.getElementById('simport').onclick = async () => {
+        const file = document.getElementById('sfile').files[0];
+        if (!file) return document.getElementById('serr').textContent = 'Choose a CSV or ZIP file.';
+        if (!document.getElementById('sconsent').checked) return document.getElementById('serr').textContent = 'Confirm independent participation and approval first.';
+        const zip = /\.zip$/i.test(file.name);
+        const ok = await load('/survey?mode='+document.getElementById('smode').value, { method:'POST', body: file, headers: { 'content-type': zip ? 'application/zip' : 'text/csv', 'x-indus-survey-consent': 'independent-and-approved' } }, 'serr');
+        if (ok) { document.getElementById('sfile').value = ''; document.getElementById('sconsent').checked = false; }
+      };
+      document.getElementById('sshare').onclick = () => load('/survey/readers', { method:'PUT', body: JSON.stringify({ readers: ['commander'] }) }, 'serr');
+      document.getElementById('sdelete').onclick = () => { if (confirm('Delete all survey ballots in this workspace?')) load('/survey', { method:'DELETE' }, 'serr'); };
+      load();
     }
     function memory(){
       shell('Workspace memory', '<article><h2>Owner memory</h2><p class="sub">Private notes stay in this login. They are not given to customer agents.</p><label>Workspace<select id="ws"><option value="personal">Personal and professional</option><option value="agency">INDUS Web Agency</option><option value="carrier-directory">Carrier Directory</option><option value="transports">INDUS Transports LLC</option></select></label><label>Title<input id="mem-title"></label><label>Note<textarea id="mem-body"></textarea></label><button type="button" class="primary" id="mem-save">Save note</button><p role="alert" class="bad" id="memory-error"></p><div id="memories"></div></article>', 'memory');

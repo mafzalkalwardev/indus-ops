@@ -30,6 +30,7 @@ import { fleetIdentity } from './fleet-auth';
 import { escapeHtml, forwardHeaders, isBotId, publicTarget } from './proxy-policy';
 import { hubPage } from './page';
 import { registerVoiceRoutes } from './voice-routes';
+import { registerIntelligence } from './intelligence-routes';
 
 const env = process.env;
 const dataDir = path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -409,6 +410,9 @@ app.post('/api/login', async (req, res) => {
     | undefined;
   const ok = user ? await verifyPassword(user.password_hash, String(req.body?.password || '')) : false;
   if (!user || !ok) return res.status(401).json({ error: 'Those credentials do not match.' });
+  // Attempts are reserved before the password check so parallel guesses stay bounded;
+  // a correct sign-in clears them so the owner is never locked out by their own logins.
+  attempts.delete(req.ip || 'local');
   const sid = randomBytes(24).toString('hex');
   const csrf = randomBytes(18).toString('hex');
   db.prepare(`INSERT INTO sessions (id, user_id, csrf, expires_at) VALUES (?, ?, ?, ?)`).run(sid, user.id, csrf, Date.now() + 7 * 864e5);
@@ -542,6 +546,7 @@ const repoRoot = env.INDUS_ROOT
     ? process.cwd()
     : path.resolve(process.cwd(), '..');
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
+registerIntelligence(app, { ownerKey, dataDir, requireUser });
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');
