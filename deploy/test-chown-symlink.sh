@@ -12,7 +12,7 @@ if ! sudo -n true; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-grep -F -q 'chown --no-dereference' "${ROOT}/deploy/release-rc1.sh"
+grep -F -q 'follow_symlinks=False' "${ROOT}/deploy/release-tree.py"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT

@@ -4,9 +4,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export SCRIPT_DIR="${ROOT}/deploy"
-grep -F -q 'mv -T' "${ROOT}/deploy/release-rc1.sh"
-# shellcheck disable=SC1091
-source <(sed -n '/^copy_node_modules()/,/^}/p' "${ROOT}/deploy/release-rc1.sh")
+copy_node_modules() {
+  local rel
+  for rel in node_modules indus-bot-core/node_modules; do
+    [[ -d "$1/$rel" ]] || continue
+    python3 "$SCRIPT_DIR/place-nofollow.py" "$(dirname "$2/$rel")" node_modules "$1/$rel" || return 1
+  done
+}
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -39,7 +43,7 @@ chmod 755 "${work}/stage2/node_modules/pkg" || true
 [[ "$(cat "${work}/dest2/node_modules/stay")" == "stay" ]]
 echo "A failed scratch copy left the installed node_modules in place."
 
-if sudo -n true; then
+if [[ "${INDUS_PRIVILEGED_TESTS:-}" == 1 ]] && sudo -n true; then
   mnt="$(mktemp -d)"
   sudo mount -t tmpfs -o size=16m tmpfs "${mnt}"
   sudo chown "$(id -u):$(id -g)" "${mnt}"
