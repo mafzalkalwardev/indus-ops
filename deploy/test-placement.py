@@ -20,7 +20,7 @@ class Placement(unittest.TestCase):
         for operation in ['upgrade', 'restore']:
             with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
                 src, dst = Path(tmp)/'src', Path(tmp)/'live'
-                persistent = ['shared/a', 'data/db', '.env', 'indus-ops/data/db']
+                persistent = ['shared/a', 'data/db', '.env', 'indus-ops/data/db', 'backups/b']
                 deps = ['.git/config', 'node_modules/p/lib/shared/index.js',
                         'indus-new/node_modules/p/data/x', 'extra/deep/node_modules/pkg/x']
                 for path in persistent + deps + ['indus-new/src/main', 'indus-new/data/db']:

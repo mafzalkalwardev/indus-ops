@@ -22,6 +22,9 @@ echo "require('../shared')" > "$dest/node_modules/nodemailer/lib/mailer/index.js
 echo "module.exports = {}" > "$dest/node_modules/nodemailer/lib/shared/index.js"
 echo 'nested' > "$dest/node_modules/legacy-dep/data/row.js"
 echo 'previous' > "$dest/revision"
+# Legacy deploy/backup.sh output inside the install must survive the swap.
+mkdir -p "$dest/backups/legacy"
+echo 'kept' > "$dest/backups/legacy/SHA256SUMS"
 python3 - "$dest" <<'PY'
 import sqlite3, sys
 for db in ['shared/llm.sqlite','data/approvals.sqlite','indus-ops/data/synthetic.sqlite']:
@@ -41,7 +44,9 @@ grep -F 'Restored previous release. All 20 health checks passed.' "$WORK/failure
 release --apply | tee "$WORK/success"
 id="$(sed -n 's/.*Recovery ID: //p' "$WORK/success")"
 [[ -n "$id" && ! -e "$dest/revision" && ! -e "$dest/node_modules/legacy-dep" ]]
+grep -qx kept "$dest/backups/legacy/SHA256SUMS"
 echo 'newer=1' >> "$dest/.env"
+mkdir "$dest/backups/after-upgrade"
 python3 - "$dest" <<'PY'
 import sqlite3,sys
 with sqlite3.connect(sys.argv[1]+'/indus-ops/data/synthetic.sqlite') as conn:
@@ -49,6 +54,9 @@ with sqlite3.connect(sys.argv[1]+'/indus-ops/data/synthetic.sqlite') as conn:
 PY
 release --rollback "$id"
 grep -q newer "$dest/.env"
+# Rollback keeps the live backups, including ones taken after the snapshot.
+grep -qx kept "$dest/backups/legacy/SHA256SUMS"
+[[ -d "$dest/backups/after-upgrade" ]]
 [[ -f "$dest/revision" && -f "$dest/node_modules/legacy-dep/data/row.js" ]]
 node -e 'require(process.argv[1])' "$dest/node_modules/nodemailer/lib/mailer"
 python3 - "$dest" <<'PY'

@@ -118,6 +118,9 @@ def prepare(source, live, candidate, policy):
         # Restore copies the complete tested dependency graph even for a pruned upgrade.
         place['merge_main']('restore', source, candidate)
         paths = ['.env', 'shared', 'data']
+        if (live / 'backups').exists():
+            # Earlier deploy/backup.sh runs wrote here; the swapped-out tree is deleted.
+            paths.append('backups')
         if policy == 'upgrade' and (live / '.git').exists():
             paths.append('.git')
         for workspace in live.glob('indus-*'):

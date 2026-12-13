@@ -77,7 +77,8 @@ def excluded(rel, mode):
     parts = rel.split("/") if rel else []
     if not parts:
         return False
-    if parts[0] in {"shared", "data", ".env"}:
+    # backups/ holds deploy/backup.sh output from older releases: never replace it.
+    if parts[0] in {"shared", "data", ".env", "backups"}:
         return True
     if len(parts) >= 2 and parts[0].startswith("indus-") and parts[1] == "data":
         return True

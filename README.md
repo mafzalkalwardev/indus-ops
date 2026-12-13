@@ -90,7 +90,13 @@ Backups:
 sudo bash deploy/backup.sh
 ```
 
-Treat `/opt/indus/backups` as secret. Keep 14 days, then copy the directory off the box.
+Each run copies every SQLite database with the online backup API, plus the encrypted intelligence snapshots, `.env` and the nginx config. It checks each copy with `PRAGMA integrity_check`, writes `SHA256SUMS`, and stops with an error if anything is missing or damaged. Backups go to `/var/backups/indus-data/<UTC time>` (root only, 0700), outside the install, because a release replaces the install tree. They are kept for 14 days. They contain secrets, so copy them off the server privately. To check one again later, including a copy taken off the server:
+
+```bash
+sudo bash deploy/backup.sh --verify /var/backups/indus-data/<UTC time>
+```
+
+Older releases wrote to `/opt/indus/backups`. Releases now carry that folder over unchanged. Move it off the server once you have a new verified backup.
 
 ## License
 
