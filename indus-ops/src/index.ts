@@ -31,6 +31,7 @@ import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverO
 import { fleetIdentity } from './fleet-auth';
 import { escapeHtml, forwardHeaders, isBotId, publicTarget } from './proxy-policy';
 import { hubPage } from './page';
+import { registerLive } from './live';
 import { registerVoiceRoutes } from './voice-routes';
 import { engineKey, intelligenceRoot, registerIntelligence } from './intelligence-routes';
 
@@ -563,6 +564,7 @@ const repoRoot = env.INDUS_ROOT
 registerAdaptive(app, requireUser, intelligenceRoot(dataDir), engineKey(ownerKey));
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 registerIntelligence(app, { ownerKey, dataDir, requireUser });
+if (env.INDUS_LIVE_VOICE === '1') registerLive(app, requireUser, db);
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');
