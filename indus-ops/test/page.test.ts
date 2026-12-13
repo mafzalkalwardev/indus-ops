@@ -16,3 +16,13 @@ it('renders the owner board', () => {
   expect(html).toContain('/api/voice/cancel');
   expect(html).toContain('Speed figures appear only after a recorded benchmark.');
 });
+
+it('keeps workspace records separate from voice and exposes unavailable recognition', () => {
+  const html = hubPage();
+  const script = html.split('<script>')[1].split('</script>')[0];
+  expect(() => new Function(script)).not.toThrow();
+  expect(script).toContain("tab('memory','Memory')");
+  expect(script.split('async function voice()')[1]).not.toContain('/api/owner/memory');
+  expect(html).toContain('disabled id="talk"');
+  expect(html).not.toContain('getUserMedia');
+});

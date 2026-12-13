@@ -134,3 +134,11 @@ it('renders the shared bot page with animations and the approval notice', () => 
   expect(html).toContain("fetch(path");
   expect(html).not.toContain("fetch('/");
 });
+
+it('renders executable agent scripts and reachable navigation targets', () => {
+  const html = renderBotPage({ id: 'analytics', name: 'Analytics', description: '', accent: '#67e8f9', fields: [], settings: {}, secretsSet: {} });
+  expect(() => new Function(html.split('<script>')[1].split('</script>')[0])).not.toThrow();
+  for (const [, target] of html.matchAll(/href="#([^"]+)"/g)) {
+    expect(html).toContain('id="' + target + '"');
+  }
+});
