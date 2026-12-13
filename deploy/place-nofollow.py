@@ -36,14 +36,14 @@ def remove(dirfd, name, rel=None, mode=None):
 
 def copy_entry(src, dirfd, name, rel=None, mode=None):
     info = os.lstat(src)
-    mode = stat.S_IMODE(info.st_mode) or 0o755
+    file_mode = stat.S_IMODE(info.st_mode) & 0o777
     if stat.S_ISLNK(info.st_mode):
         os.symlink(os.readlink(src), name, dir_fd=dirfd)
         return
     if stat.S_ISREG(info.st_mode):
         with open(src, "rb") as source:
             data = source.read()
-        out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode, dir_fd=dirfd)
+        out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, file_mode, dir_fd=dirfd)
         try:
             view = memoryview(data)
             while view:
@@ -52,11 +52,12 @@ def copy_entry(src, dirfd, name, rel=None, mode=None):
                     raise SystemExit(f"Short write while copying {src}.")
                 view = view[wrote:]
             os.fchown(out, info.st_uid, info.st_gid)
+            os.fchmod(out, file_mode)
         finally:
             os.close(out)
         return
     if stat.S_ISDIR(info.st_mode):
-        os.mkdir(name, mode, dir_fd=dirfd)
+        os.mkdir(name, 0o700, dir_fd=dirfd)
         os.chown(name, info.st_uid, info.st_gid, dir_fd=dirfd, follow_symlinks=False)
         sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd)
         try:
@@ -65,6 +66,7 @@ def copy_entry(src, dirfd, name, rel=None, mode=None):
                 if mode and excluded(child, mode):
                     continue
                 copy_entry(os.path.join(src, entry), sub, entry, child, mode)
+            os.fchmod(sub, file_mode)
         finally:
             os.close(sub)
         return
@@ -79,9 +81,7 @@ def excluded(rel, mode):
         return True
     if len(parts) >= 2 and parts[0].startswith("indus-") and parts[1] == "data":
         return True
-    if mode == "upgrade" and parts[0] in {".git", "node_modules"}:
-        return True
-    if mode == "upgrade" and len(parts) >= 2 and parts[1] == "node_modules":
+    if mode == "upgrade" and any(part in {".git", "node_modules"} for part in parts):
         return True
     return False
 
@@ -122,13 +122,28 @@ def merge(src, dirfd, rel, mode):
         copy_entry(src_path, dirfd, name, child, mode)
 
 
+def open_dir(path):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for part in os.path.abspath(path).split("/"):
+            if part:
+                child = os.open(part, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def merge_main(mode, src, dest):
     if mode not in {"upgrade", "restore"}:
         raise SystemExit("The copy mode must be upgrade or restore.")
     if not os.path.isdir(src) or os.path.islink(src):
         raise SystemExit(f"Refusing to copy from {src}.")
     try:
-        fd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = open_dir(dest)
     except OSError as error:
         raise SystemExit(f"Refusing to open {dest}: {error.strerror}") from None
     try:
@@ -149,7 +164,7 @@ def main():
     if not os.path.exists(src):
         raise SystemExit(f"Source {src} is missing. The live entry was not touched.")
     try:
-        fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = open_dir(parent)
     except OSError as error:
         raise SystemExit(f"Refusing to open {parent}: {error.strerror}") from None
     stage = f".indus-stage-{os.getpid()}-{secrets.token_hex(4)}"
