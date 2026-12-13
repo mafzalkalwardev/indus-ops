@@ -23,6 +23,7 @@ import { cancelWorkflow, createMission, dispatchReady, requestAssist } from './m
 import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, setOpsFlag, type JobPoster } from './orchestration';
 import { fleetIdentity } from './fleet-auth';
 import { hubPage } from './page';
+import { registerLive } from './live';
 import { registerVoiceRoutes } from './voice-routes';
 
 const env = process.env;
@@ -515,6 +516,7 @@ const repoRoot = env.INDUS_ROOT
     ? process.cwd()
     : path.resolve(process.cwd(), '..');
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
+if (env.INDUS_LIVE_VOICE === '1') registerLive(app, requireUser, fleetState);
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');
