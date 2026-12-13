@@ -558,7 +558,7 @@ const repoRoot = env.INDUS_ROOT
     : path.resolve(process.cwd(), '..');
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 registerIntelligence(app, { ownerKey, dataDir, requireUser });
-if (env.INDUS_LIVE_VOICE === '1') registerLive(app, requireUser, fleetState);
+if (env.INDUS_LIVE_VOICE === '1') registerLive(app, requireUser, db);
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');

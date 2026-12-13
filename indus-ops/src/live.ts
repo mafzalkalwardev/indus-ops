@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -88,8 +89,7 @@ export class LiveQueue {
   }
 }
 
-type Report = {id:string; lastSummary?:string|null; online:boolean};
-export function registerLive(app: Express, auth: RequestHandler, fleet: () => Promise<Report[]>) {
+export function registerLive(app: Express, auth: RequestHandler, db: InstanceType<typeof Database>) {
   const queue = new LiveQueue();
   for (const file of ['client.mjs','capture.mjs','lab.html']) {
     app.get('/api/voice/live/'+file, auth, (_req,res) => {
@@ -104,7 +104,7 @@ export function registerLive(app: Express, auth: RequestHandler, fleet: () => Pr
         breathEvery=2, wake='', text='', pcm='', warm=false, notes={}} = body;
       if (!voices.has(agent) || !['auto','en','ur','sd'].includes(language) ||
           !Array.isArray(participants) || participants.length > 5 ||
-          !participants.every(a => voices.has(a) && a !== 'nicole') ||
+          !participants.every(a => voices.has(a) && !['nicole','commander'].includes(a)) ||
           !Array.isArray(history) || history.length > 6 ||
           !history.every(h => ['user','assistant'].includes(h.role) && typeof h.content === 'string' && h.content.length <= 500) ||
           typeof style !== 'string' || !/^(confident|calm|excited|humour|sarcasm|caring|disappointed|sad|crying|professional)$/.test(style) ||
@@ -116,10 +116,20 @@ export function registerLive(app: Express, auth: RequestHandler, fleet: () => Pr
             a.every(v => typeof v === 'string' && v.length <= 200))) return invalid();
       const reports: Record<string,string> = {};
       if (participants.length) {
-        for (const row of await fleet()) {
-          if (row.online && typeof row.lastSummary === 'string' && voices.has(row.id))
-            reports[row.id] = row.lastSummary;
+        if (!Number.isSafeInteger(body.mission) || body.mission < 1 || pcm || text || warm) return invalid();
+        // Same verification predicate as the operations API. No raw evidence spoken.
+        const rows = db.prepare(`SELECT dispatches.bot_id AS agent, COUNT(*) AS total
+          FROM dispatches JOIN workflows ON workflows.id=dispatches.workflow_id
+          WHERE workflow_id=? AND workflows.status!='cancelled' AND dispatches.status='done'
+            AND length(trim(evidence))>0 GROUP BY dispatches.bot_id`).all(body.mission) as {agent:string;total:number}[];
+        let count = 0;
+        for (const row of rows) {
+          if (participants.includes(row.agent) && voices.has(row.agent)) {
+            reports[row.agent] = 'Verified steps completed: '+row.total+'.';
+            count += row.total;
+          }
         }
+        reports.commander = 'Mission '+body.mission+'. Verified steps for selected specialists: '+count+'.';
       }
       if (res.destroyed) return;
       const input = {agent,language,participants,style,breathEvery,wake,text,pcm,warm,reports,
