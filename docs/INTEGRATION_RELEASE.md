@@ -28,6 +28,11 @@ Codex Phase 2 branches (`codex/phase-2-*`) were acknowledged after this candidat
 | Low | `/bots/crm` without trailing slash broke every relative API call on the page | Browser test | Redirect to `/bots/crm/` |
 | Low | Inbox action path accepted arbitrary IDs and actions in the upstream URL | Review | Numeric ID and approve/reject/edit only |
 | Low | No frame, nosniff or referrer headers on the hub | Review | Added |
+| High | Every successful upgrade dropped `/opt/indus/backups`, where `deploy/backup.sh` wrote. The release builds the new tree from `.env`, `shared/` and the data folders only, then deletes the old one | Release tree review | `backups/` is carried over on upgrade and rollback. Placement test and release rehearsal assert it |
+| High | `deploy/backup.sh` printed "Backup in …" and exited 0 with no database in it: root created the folder, the copy ran as `indus`, and `try {} catch {}` swallowed the permission error | Reproduced as root with a service user | Rewritten: stages as the service user, copies every SQLite store (WAL included), the intelligence snapshots and the `encryption.key`/role token files, runs `integrity_check`, writes and verifies `SHA256SUMS`, writes outside the install, fails loudly. `deploy/test-backup.sh` |
+| Medium | Backups left out `shared/llm.sqlite`, the top-level `data/` folder, the intelligence snapshots and the key files the encrypted data needs | Same review | Included (above) |
+| Low | `deploy/staging-fleet.py` exited 0 without a message when a service failed to start | arm64 run | Stops the children and exits non-zero with the reason |
+| Low | The role-token test starts 8 Node processes inside the default 5 s limit. The release runs `npm test` on the production host before it stops production, so a slow host could block the release | arm64 emulation (12.5 s) | Explicit 60 s limit for that test. The assertion is unchanged |
 | UX | Commander legend did not explain idle nodes; consent checkbox misaligned; survey panel allowed double submission | Screenshots, flaky test | Fixed |
 
 ## Completed functionality
@@ -43,9 +48,10 @@ The #18 engine opened no endpoint and left host authentication to integration. O
 | `node scripts/check-operations.mjs` | Owner auth, role checks, redaction and real hub restart passed |
 | `npm prune --omit=dev` then `node deploy/check-runtime.mjs .` | Runtime imports resolved, `@indus/engine` loads in the pruned tree |
 | `python3 deploy/test-fleet.py <pruned tree>` | 20 services healthy, 19 hub registrations |
-| `python3 deploy/test-placement.py` and the six `deploy/test-*.sh` regressions (as a non-root user) | Pass. As root, three of them fail by design because root bypasses the permission faults they inject |
-| `deploy/test-production-artifact.sh` (non-root, RC5 → f6ff52d) | Pass. Forced startup failure restored the previous release, then upgrade, explicit rollback and SQLite integrity checks passed with all 20 health checks |
+| `python3 deploy/test-placement.py`, `deploy/test-backup.sh` and the other `deploy/test-*.sh` regressions (as a non-root user) | Pass. As root, three of them fail by design because root bypasses the permission faults they inject |
+| `deploy/test-production-artifact.sh` (non-root, RC5 → release head) | Pass, including `backups/` kept through upgrade and rollback. Forced startup failure restored the previous release, then upgrade, explicit rollback and SQLite integrity checks passed with all 20 health checks |
 | `deploy/staging-fleet.py` + `scripts/browser-acceptance.mjs` | 44/44 browser checks, three consecutive runs on one fleet |
+| arm64 (official Node 22.23.5 linux-arm64 build under QEMU user-mode emulation) | `npm ci` fetched the prebuilt `better-sqlite3` and `esbuild` arm64 binaries without compiling. `npm test`: 117 of 118 on the first run; the remaining process-spawning test then passed with its new limit. Typecheck passed. The pruned fleet started all 20 services with 19 registrations, and browser acceptance passed 44/44 against it. Emulation is not real hardware |
 | `npm audit --omit=dev` | 0 vulnerabilities. Dev-only: vitest/tinypool advisories, which need a breaking vitest 5 upgrade and are not in the runtime artifact |
 
 All runs used synthetic owners, synthetic survey ballots, held jobs and mock inference. No mail, call, post or external business action was made.
@@ -63,12 +69,14 @@ Screenshots: `docs/screenshots/acceptance/`.
 | Personality versions and owner review | VERIFIED WORKING | Route tests and browser acceptance |
 | Anonymous survey importer (CSV/ZIP, five-ballot rule, dedup, conflicts, deletion) | VERIFIED WORKING on synthetic data | No real survey data was imported |
 | Upgrade, failed-start recovery and rollback | VERIFIED WORKING in an isolated rehearsal | Real systemd, root ownership transfer and the production host remain untested |
+| Data backups (`deploy/backup.sh`) | VERIFIED WORKING in tests, as root with a service user and as non-root | Not run on the production host |
 | Commander planning and delegation | PARTIALLY WORKING | Contract tests only. Live inference unavailable here |
 | Local model inference (Ollama) | BLOCKED here | No model runtime or weights in this environment |
-| Real-time voice (STT, TTS, barge-in, latency) | BLOCKED | Session 4 branch not pushed. No Kokoro/Piper/Whisper/Chatterbox weights or private references here. No benchmarks were run |
+| Real-time voice (STT, TTS, barge-in, latency) | BLOCKED for this release | Session 4's Phase 1 branch was never pushed. Phase 2 `codex/phase-2-natural-voice` ([PR #25](https://github.com/mafzalkalwardev/indus-ops/pull/25)) is opt-in, needs local model weights and is not part of this release. No Kokoro/Piper/Whisper/Chatterbox weights or private references here. No benchmarks were run |
 | Urdu, Sindhi and mixed-language voice | EXPERIMENTAL | Unchanged |
 | Business integrations (Carrier Directory, Voxyrn, Mailforge, CRM, email) | IMPLEMENTED BUT UNVERIFIED | No credentials, so only dry-run paths were exercised |
-| Portable engine on Windows and ARM64 | IMPLEMENTED BUT UNVERIFIED | Linux x86-64 only |
+| Fleet on Linux arm64 | Passes under QEMU emulation | Tests, fleet and browser acceptance under emulation. Not run on real arm64 hardware |
+| Portable engine on Windows | IMPLEMENTED BUT UNVERIFIED | Not run on Windows |
 
 ## Production deployment gates
 
@@ -80,4 +88,4 @@ Screenshots: `docs/screenshots/acceptance/`.
 | Deployment credentials, correct target, disk and RAM on the host | **Not met: no access.** This environment has no SSH credentials, and its network policy does not allow ops.induswebagency.com |
 | Owner approval of merge and release scope | **Pending** |
 
-Production was not touched. To deploy, the owner or an operator with host access should merge after review, tag, then follow `docs/ORDER_002.md` and `deploy/release-rc1.sh` on the host with a fresh snapshot. Health checks must pass before the old tree is released.
+Production was not touched. The exact deployment commands, preflight, fresh backup, health and identity checks, the production acceptance checklist and rollback are in `docs/DEPLOYMENT_HANDOVER.md`. Health checks must pass before the old tree is released.

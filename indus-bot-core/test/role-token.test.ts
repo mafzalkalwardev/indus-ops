@@ -43,7 +43,9 @@ it('mints one commander token when several processes start together', async () =
   expect(new Set(minted).size).toBe(1);
   expect(minted[0].length).toBeGreaterThanOrEqual(16);
   expect(readFileSync(path.join(dir, 'commander.token'), 'utf8').trim()).toBe(minted[0]);
-});
+  // Eight Node processes start at once. The release runs this suite on the
+  // production host while the fleet is still up, so allow a loaded small VPS.
+}, 60_000);
 
 it('does not close a file opened after the lock helper exits', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'indus-role-'));
