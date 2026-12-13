@@ -28,3 +28,19 @@ export function queueWithoutMission(status: number | null): boolean {
   void status;
   return false;
 }
+
+export function summarizeReports(input: unknown): string {
+  const unavailable = 'Mission results unavailable. No execution confirmed.';
+  if (!Array.isArray(input) || input.length > 20) return unavailable;
+  if (!input.length) return 'No Commander missions recorded.';
+  const counts = new Map<string, number>();
+  for (const row of input) {
+    if (!row || !['planned', 'queued', 'dispatching', 'completed', 'failed', 'unverified', 'cancelled'].includes(row.state)) {
+      return unavailable;
+    }
+    const state = row.state === 'completed' &&
+      (!Number.isSafeInteger(row.total) || row.total < 1 || row.verified !== row.total) ? 'unverified' : row.state;
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+  }
+  return `Latest ${input.length} Commander missions — ${[...counts].map(([state, n]) => n + ' ' + state).join(', ')}.`;
+}

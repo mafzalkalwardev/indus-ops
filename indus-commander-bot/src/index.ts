@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { allowedFromCatalog, catalogMenu, createBotService, ensureRoleToken, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
 import { commanderPage } from './page';
-import { preparePlan, queueWithoutMission } from './plan';
+import { preparePlan, queueWithoutMission, summarizeReports } from './plan';
 
 const svc = createBotService({
   id: 'commander',
@@ -134,7 +134,7 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   }
   const prepared = preparePlan(parsed, menuBots, allowedFromCatalog(menuBots));
   note(ctx.db, prepared.reasoning);
-  let queued = 0;
+  let queued: number | null = null;
   const mission = await fetch(new URL('/api/internal/missions', hub), {
     method: 'POST',
     headers: { ...hubHeaders, 'content-type': 'application/json' },
@@ -143,22 +143,33 @@ async function plan(ctx: TaskContext): Promise<TaskResult> {
   }).catch(() => null);
   if (mission?.ok) {
     const body = await mission.json() as { workflowId?: number; queued?: number };
-    queued = Number(body.queued ?? prepared.accepted.length);
-    note(ctx.db, `Mission ${body.workflowId ?? ''} queued ${queued} task${queued === 1 ? '' : 's'}.`);
+    if (Number.isSafeInteger(body.queued) && Number(body.queued) >= 0) queued = Number(body.queued);
+    if (queued !== null) {
+      note(ctx.db, `Mission ${body.workflowId ?? ''} queued ${queued} task${queued === 1 ? '' : 's'}.`);
+    }
   } else if (!queueWithoutMission(mission ? mission.status : null)) {
-    note(ctx.db, `The hub did not accept the plan (${mission ? mission.status : 'no response'}). Nothing was sent to the scheduler.`);
+    note(ctx.db, `The hub did not confirm the plan (${mission ? mission.status : 'no response'}). No fallback dispatch attempted.`);
   }
   ctx.db.prepare(`INSERT INTO decisions (at, reasoning, actions_json, rejected_json) VALUES (?, ?, ?, ?)`)
     .run(new Date().toISOString(), prepared.reasoning, JSON.stringify(prepared.accepted), JSON.stringify(prepared.rejected));
+  if (queued === null) return { summary: 'Dispatch unverified. Check the hub before retrying.', details: prepared };
   return { summary: `Plan queued ${queued} internal task${queued === 1 ? '' : 's'}. ${prepared.rejected.length} blocked.`, details: prepared };
 }
 
 async function summary(ctx: TaskContext): Promise<TaskResult> {
-  note(ctx.db, 'Writing the end-of-day note from the decisions already logged.');
-  const rows = ctx.db.prepare(`SELECT reasoning FROM decisions ORDER BY id DESC LIMIT 5`).all() as { reasoning: string }[];
-  const reply = await ctx.llm('Summarize the day for the INDUS owner in under 120 words. Do not claim anything was published.', rows.map((row) => row.reasoning).join('\n') || 'No decisions today.');
-  note(ctx.db, reply.text.slice(0, 700));
-  return { summary: reply.text.slice(0, 280) };
+  const token = ensureRoleToken(process.env.INDUS_SHARED_DIR || path.join(process.cwd(), 'data', 'shared'),
+    'commander', process.env.INDUS_COMMANDER_TOKEN, process.env.INDUS_BOT_TOKEN || '');
+  const url = new URL('/api/internal/commander/reports', process.env.HUB_URL || 'http://127.0.0.1:41731');
+  let summary = 'Mission results unavailable. No execution confirmed.';
+  try {
+    const response = await fetch(url, {
+      headers: { authorization: `Bearer ${token}`, 'x-indus-bot': 'commander' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (response.ok) summary = summarizeReports((await response.json() as { reports: unknown }).reports);
+  } catch { /* Keep the unavailable state. */ }
+  note(ctx.db, summary);
+  return { summary };
 }
 
 svc.start().catch((error) => {

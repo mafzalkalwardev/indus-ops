@@ -67,6 +67,9 @@ try {
   assert.equal((await request('v1/missions/' + workflowId)).status, 401);
   const report = await (await request('v1/missions/' + workflowId, owner)).json();
   assert.equal(report.state, 'planned');
+  assert.equal((await request('internal/commander/reports', fleet)).status, 403);
+  const { reports } = await (await request('internal/commander/reports', commander)).json();
+  assert.deepEqual(reports, [report]);
   assert.equal(report.verified, 0);
   const feed = await request('v1/operations', owner);
   assert.equal(feed.headers.get('cache-control'), 'no-store');
