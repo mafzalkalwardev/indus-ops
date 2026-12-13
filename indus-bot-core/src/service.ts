@@ -435,6 +435,9 @@ export function createBotService(opts: BotOptions) {
 
   const app = guardAsyncRoutes(express());
   app.disable('x-powered-by');
+  // Bots listen on loopback behind the hub and nginx. Trusting loopback hops gives
+  // req.ip the client address nginx appended, e.g. for analytics visitor keys.
+  app.set('trust proxy', 'loopback');
   app.use(express.json({ limit: '512kb' }));
   app.get('/healthz', (_req, res) => {
     const queued = db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'`).get() as { n: number };

@@ -140,6 +140,16 @@ function proxy(req: express.Request, res: express.Response, target: string, user
 
 const app = guardAsyncRoutes(express());
 app.disable('x-powered-by');
+// nginx on this host is the only proxy. Trusting loopback makes req.ip the real
+// client, so the login limiter is per client instead of one shared bucket that
+// any stranger could fill to lock the owner out.
+app.set('trust proxy', 'loopback');
+app.use((_req, res, next) => {
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('referrer-policy', 'same-origin');
+  next();
+});
 
 app.get('/healthz', (_req, res) => res.json({ ok: true, service: 'indus-ops' }));
 
