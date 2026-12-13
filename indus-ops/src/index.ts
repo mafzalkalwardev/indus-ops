@@ -25,6 +25,7 @@ import { recall, recentInference, recordInference, remember } from './memory';
 import { cancelWorkflow, createMission, dispatchReady, requestAssist } from './missions';
 import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverOrchestration, recentTrace, saveTasks, setOpsFlag, type JobPoster } from './orchestration';
 import { fleetIdentity } from './fleet-auth';
+import { escapeHtml, forwardHeaders, isBotId, publicTarget } from './proxy-policy';
 import { hubPage } from './page';
 import { registerVoiceRoutes } from './voice-routes';
 
@@ -108,8 +109,7 @@ async function fleetState() {
 
 function proxy(req: express.Request, res: express.Response, target: string, user?: { id: number; username: string }) {
   const url = new URL(target);
-  const headers: http.OutgoingHttpHeaders = { ...req.headers, host: url.host };
-  delete headers['content-length'];
+  const headers = forwardHeaders(req.headers, url.host);
   if (user) headers['x-indus-sso'] = signSso(ssoSecret, user, 90);
   const upstream = http.request(url, { method: req.method, headers }, (upstreamRes) => {
     const type = String(upstreamRes.headers['content-type'] || '');
@@ -140,22 +140,20 @@ app.disable('x-powered-by');
 
 app.get('/healthz', (_req, res) => res.json({ ok: true, service: 'indus-ops' }));
 
-app.use('/public/support', (req, res) => {
-  const bot = db.prepare(`SELECT base_url FROM registry WHERE id = 'support'`).get() as { base_url: string } | undefined;
-  if (!bot) return res.status(503).json({ error: 'Support bot is not registered.' });
-  const rest = req.originalUrl.replace(/^\/public\/support/, '') || '/';
-  res.setHeader('access-control-allow-origin', '*');
-  if (req.method === 'OPTIONS') return res.status(204).end();
-  proxy(req, res, new URL(rest, bot.base_url).toString());
-});
+function publicProxy(prefix: string) {
+  return (req: express.Request, res: express.Response) => {
+    const target = publicTarget(prefix, req.method, req.originalUrl);
+    if (prefix === '/public/support') res.setHeader('access-control-allow-origin', '*');
+    if (!target) return res.status(404).end();
+    if ('preflight' in target) return res.status(204).end();
+    const bot = db.prepare(`SELECT base_url FROM registry WHERE id = ?`).get(target.bot) as { base_url: string } | undefined;
+    if (!bot) return res.status(503).json({ error: `The ${target.bot} bot is not registered.` });
+    proxy(req, res, new URL(target.path, bot.base_url).toString());
+  };
+}
 
-app.use('/public/analytics', (req, res) => {
-  const bot = db.prepare(`SELECT base_url FROM registry WHERE id = 'analytics'`).get() as { base_url: string } | undefined;
-  if (!bot) return res.status(503).end();
-  const rest = req.originalUrl.replace(/^\/public\/analytics/, '') || '/';
-  if (req.method === 'OPTIONS') return res.status(204).end();
-  proxy(req, res, new URL(rest, bot.base_url).toString());
-});
+app.use('/public/support', publicProxy('/public/support'));
+app.use('/public/analytics', publicProxy('/public/analytics'));
 
 app.use('/api/hooks/contact', (req, res) => {
   const bot = db.prepare(`SELECT base_url FROM registry WHERE id = 'inquiries'`).get() as { base_url: string } | undefined;
@@ -171,10 +169,12 @@ app.use('/bots/:name', (req, res) => {
     if (!sent || !safeEqual(sent, user.csrf)) return res.status(403).json({ error: 'Missing CSRF token.' });
   }
   const name = req.params.name;
+  if (!isBotId(name)) return res.status(404).type('html').send('<p>No such bot.</p>');
   const bot = db.prepare(`SELECT base_url FROM registry WHERE id = ?`).get(name) as { base_url: string } | undefined;
-  if (!bot) return res.status(404).type('html').send(`<p>${name} has not registered yet.</p>`);
-  const rest = req.originalUrl.replace(new RegExp(`^/bots/${name}`), '') || '/';
-  if (rest === '') return res.redirect(`/bots/${name}/`);
+  if (!bot) return res.status(404).type('html').send(`<p>${escapeHtml(name)} has not registered yet.</p>`);
+  const rest = req.originalUrl.slice(`/bots/${name}`.length);
+  // Bot pages call relative paths such as api/status, so they must load from /bots/<id>/.
+  if (!rest.startsWith('/')) return res.redirect(`/bots/${name}/${rest}`);
   proxy(req, res, new URL(rest, bot.base_url).toString(), user);
 });
 
