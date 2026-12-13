@@ -1,3 +1,4 @@
+import { serveAssessment } from './assessment';
 import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -445,6 +446,7 @@ export function createBotService(opts: BotOptions) {
   });
   opts.publicRoutes?.(app, deps);
 
+  serveAssessment(app, db, opts.id, env);
   const internal = guardAsyncRoutes(express.Router());
   internal.use((req, res, next) => {
     if (!safeEqual(bearer(req.get('authorization')), fleetToken)) {
