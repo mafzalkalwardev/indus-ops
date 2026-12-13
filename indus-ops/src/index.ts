@@ -1,3 +1,4 @@
+import { registerAdaptive } from './adaptive';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
@@ -514,6 +515,7 @@ const repoRoot = env.INDUS_ROOT
   : existsSync(path.join(process.cwd(), 'indus-ops', 'package.json'))
     ? process.cwd()
     : path.resolve(process.cwd(), '..');
+registerAdaptive(app, requireUser, dataDir, ownerKey);
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {

@@ -128,6 +128,7 @@ function validate(m: MemoryInput) {
           "task",
           "claim",
           "derivedFrom",
+          "thread",
           "outcome",
         ].includes(k),
     ) ||
@@ -172,6 +173,7 @@ export function openIntelligence(
   root: string,
   workspace: string,
   master: Buffer,
+  encode?: import("./relevance").LocalEncoder,
 ) {
   if (
     !["personal", "agency", "carrier-directory", "transports"].includes(
@@ -337,7 +339,9 @@ export function openIntelligence(
                     (!m.task || m.task === turn.task),
                 );
           const history = allowed
-            .filter((m) => m.kind === "conversation")
+            .filter(
+              (m) => m.kind === "conversation" && m.thread === turn.thread,
+            )
             .slice(-10)
             .map(({ text, id, classification, updated }) => ({
               text: text.slice(0, 600),
@@ -379,7 +383,7 @@ export function openIntelligence(
           const continuity = history.length
             ? "Continue from relevant history without repeating answered questions."
             : "Ask for missing context when necessary.";
-          const selected = rank(allowed, turn, name);
+          const selected = rank(allowed, turn, name, encode);
           const survey =
             turn.context === "personal" &&
             /\b(survey|respondents|poll|opinions)\b/i.test(turn.text) &&

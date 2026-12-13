@@ -18,6 +18,7 @@ type Entity = { type: (typeof types)[number]; name: string };
 export type Evidence = {
   // A claim is single-valued within the workspace and task.
   claim?: string;
+  thread?: string;
   task?: Turn["task"];
   derivedFrom?: string[];
   edge?: { from: Entity; relation: string; to: Entity };
@@ -38,6 +39,8 @@ function entity(e: Entity) {
   return e && types.includes(e.type) && label(e.name);
 }
 export function validateEvidence(m: MemoryInput) {
+  if (m.thread !== undefined && (!label(m.thread) || m.kind !== "conversation"))
+    throw Error("Invalid thread");
   const { edge, outcome, derivedFrom, claim, task } = m;
   if (
     (edge !== undefined &&
@@ -122,6 +125,7 @@ export function duplicate(a: MemoryInput, b: MemoryInput) {
       m.task,
       m.edge,
       m.outcome,
+      m.thread,
       m.derivedFrom,
       [...m.readers].sort(),
       m.expiresAt,
@@ -135,7 +139,19 @@ function nodes(m: Memory) {
     ? [m.edge.from, m.edge.to].map((e) => e.type + ":" + normalize(e.name))
     : [];
 }
-export function rank(allowed: Memory[], turn: Turn, agent: string) {
+// Trusted local adapter only. Never persist vectors or embed records before authorization.
+export type LocalEncoder = (text: string) => readonly number[];
+function unit(values: readonly number[]) {
+  const length = Math.sqrt(values.reduce((n, v) => n + v * v, 0));
+  if (!Number.isFinite(length) || !length) return [];
+  return values.map((v) => v / length);
+}
+export function rank(
+  allowed: Memory[],
+  turn: Turn,
+  agent: string,
+  encode?: LocalEncoder,
+) {
   const candidates = allowed.filter(
     (m) => m.kind !== "conversation" && (!m.task || m.task === turn.task),
   );
@@ -143,6 +159,7 @@ export function rank(allowed: Memory[], turn: Turn, agent: string) {
   const related = new Set(
     concepts.filter((group) => group.some((w) => query.has(w))).flat(),
   );
+  const vector = encode && candidates.length ? unit(encode(turn.text)) : [];
   const scores = candidates.map((m) => {
     const fields = [
       m.text,
@@ -156,6 +173,13 @@ export function rank(allowed: Memory[], turn: Turn, agent: string) {
       m.outcome?.problem ?? "",
     ];
     let match = 0;
+    if (encode && vector.length) {
+      const other = unit(encode(m.text));
+      if (other.length === vector.length) {
+        const similarity = vector.reduce((n, v, i) => n + v * other[i], 0);
+        if (similarity >= 0.78) match += similarity * 4;
+      }
+    }
     for (const word of terms(fields.join(" ")))
       match += query.has(word) ? 4 : related.has(word) ? 2 : 0;
     if (m.task && ["preference", "feedback", "instruction"].includes(m.kind))

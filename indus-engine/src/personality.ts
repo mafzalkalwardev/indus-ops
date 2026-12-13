@@ -74,6 +74,7 @@ const cues = {
 };
 export type Turn = {
   text: string;
+  thread?: string;
   context: "incident" | "meeting" | "client" | "business" | "personal";
   task?: "technical" | "report" | "chat" | "decision";
   language?: "English" | "Sindhi" | "Urdu" | "mixed";
@@ -90,6 +91,10 @@ export function adapt(
       turn.context,
     ) ||
     typeof turn.text !== "string" ||
+    (turn.thread !== undefined &&
+      (typeof turn.thread !== "string" ||
+        !turn.thread.trim() ||
+        turn.thread.length > 160)) ||
     (turn.task !== undefined &&
       !["technical", "report", "decision", "chat"].includes(turn.task)) ||
     (turn.language !== undefined &&
