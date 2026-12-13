@@ -24,7 +24,7 @@ if ! command -v ollama >/dev/null; then
   curl -fsSL https://ollama.com/install.sh | sh
 fi
 systemctl enable --now ollama || true
-ollama pull "${MODEL}"
+ollama pull "${MODEL}" || echo "Ollama model was not downloaded. Continuing."
 
 arch="$(uname -m)"
 case "${arch}" in
@@ -39,7 +39,15 @@ fi
 
 id indus >/dev/null 2>&1 || useradd --system --home "${DEST}" --shell /usr/sbin/nologin indus
 mkdir -p "${DEST}"
-rsync -a --delete --exclude node_modules --exclude data --exclude .env --exclude .git "${SRC}/" "${DEST}/"
+rsync -a --delete \
+  --exclude '/node_modules/' \
+  --exclude '/*/node_modules/' \
+  --exclude '/shared/' \
+  --exclude '/data/' \
+  --exclude '/indus-*/data/' \
+  --exclude '/.env' \
+  --exclude '/.git/' \
+  "${SRC}/" "${DEST}/"
 mkdir -p "${DEST}/shared" "${DEST}/data"
 chown -R indus:indus "${DEST}"
 
@@ -85,7 +93,7 @@ for name in indus-ops indus-scheduler-bot indus-commander-bot indus-monitor-bot 
   systemctl enable --now "${name}" || true
 done
 
-if [[ -d /etc/nginx/sites-available ]]; then
+if [[ "${INDUS_INSTALL_NGINX:-}" == "1" && -d /etc/nginx/sites-available ]]; then
   cp "${DEST}/deploy/nginx-ops.conf" /etc/nginx/sites-available/indus-ops.conf
   ln -sfn /etc/nginx/sites-available/indus-ops.conf /etc/nginx/sites-enabled/indus-ops.conf
   echo "Nginx site installed. Obtain the certificate, then reload nginx:"

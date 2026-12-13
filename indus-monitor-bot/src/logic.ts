@@ -46,6 +46,8 @@ export async function run(ctx: TaskContext): Promise<TaskResult> {
     if (action === 'propose') ctx.propose({ type: 'systemd_restart', title: `Restart ${unit}?`, summary: `${unit} is failed.`, body: `Restart ${unit} once.`, payload: { unit } });
   }
   const down = checks.filter((check) => !check.ok).length;
+  if (!ctx.dryRun && disk !== null && disk >= 80) await ctx.emit?.('disk.high', { disk });
+  if (!ctx.dryRun && down > 0) await ctx.emit?.('sites.down', { down, total: checks.length });
   return { summary: `${checks.length - down}/${checks.length} sites up. Disk ${disk ?? 'unknown'}%.`, details: { checks, mem, disk, units } };
 }
 

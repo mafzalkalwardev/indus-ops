@@ -67,6 +67,7 @@ export type PlanAction = {
   task: string;
   reason: string;
   payload?: Record<string, unknown>;
+  dependsOn?: number[];
 };
 
 const BLOCKED_TASKS = new Set([
@@ -82,9 +83,13 @@ export function sanitizePlan(
   const accepted: PlanAction[] = [];
   const rejected: { action: PlanAction; reason: string }[] = [];
   for (const action of actions) {
+    if (!action || typeof action !== 'object') {
+      rejected.push({ action, reason: 'Invalid plan step.' });
+      continue;
+    }
     const task = String(action.task || '');
     const botId = String(action.botId || '');
-    const permit = allowed[botId];
+    const permit = Object.hasOwn(allowed, botId) ? allowed[botId] : undefined;
     if (!permit) {
       rejected.push({ action, reason: `Unknown bot ${botId}.` });
       continue;
@@ -99,7 +104,8 @@ export function sanitizePlan(
       rejected.push({ action, reason: `Payload key ${badKey} is not allowed on an automatic task.` });
       continue;
     }
-    accepted.push({ botId, task, reason: String(action.reason || 'No reason given.'), payload });
+    const dependsOn = Array.isArray(action.dependsOn) ? action.dependsOn.filter((step) => Number.isInteger(step) && step >= 0).slice(0, 8) : undefined;
+    accepted.push({ botId, task, reason: String(action.reason || 'No reason given.'), payload, ...(dependsOn?.length ? { dependsOn } : {}) });
   }
   return { accepted, rejected };
 }

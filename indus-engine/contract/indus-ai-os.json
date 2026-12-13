@@ -1,0 +1,21 @@
+{
+  "engine": "1.0.0",
+  "repository": "mafzalkalwardev/indus-ai-os",
+  "commit": "d3228c66c4bd4905d9c406ec9ce3f07f157e5749",
+  "tested": "The commit was read. Its Python package was not executed in this checkout, so compatibility is the shared field list below and not a passing pytest run.",
+  "sharedFields": [
+    "os",
+    "arch",
+    "availableRamBytes",
+    "dedicatedVramBytes",
+    "sharedGpu",
+    "storageFreeBytes",
+    "acceleration"
+  ],
+  "rules": [
+    "Model downloads require explicit approval.",
+    "Inference endpoints stay on loopback.",
+    "Model files stay outside git.",
+    "Voice microphone stays off unless the operator turns it on."
+  ]
+}

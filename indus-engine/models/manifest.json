@@ -1,0 +1,54 @@
+{
+  "models": [
+    {
+      "id": "kokoro-82m-v1.0",
+      "revision": "hexgrad/Kokoro-82M v1.0 English pack",
+      "role": "english-tts",
+      "license": "Apache-2.0",
+      "runtime": "ONNX Runtime is not installed in this checkout",
+      "files": ["kokoro-v1.0.onnx", "voices-v1.0.bin"],
+      "sha256": null,
+      "notes": "Twenty-eight published English voice ids. The voices file does not store those names. Urdu and Sindhi are not in this pack."
+    },
+    {
+      "id": "afzal-v2",
+      "revision": "owner-accepted English reference",
+      "role": "commander-tts",
+      "license": "Private owner reference. Do not redistribute the recordings or the generated reference.",
+      "runtime": "Chatterbox Nano is not installed in this checkout",
+      "files": [],
+      "sha256": null,
+      "notes": "Commander uses this reference and no other English voice. No hash is recorded until the private file is present on the operator machine."
+    },
+    {
+      "id": "faster-whisper",
+      "revision": "not-installed",
+      "role": "asr",
+      "license": "Code license is separate from whichever weights an operator later approves",
+      "runtime": "faster-whisper is not installed in this checkout",
+      "files": [],
+      "sha256": null,
+      "notes": "English-oriented. Not an Urdu or Sindhi system."
+    },
+    {
+      "id": "urdu-sindhi-asr",
+      "revision": "experimental",
+      "role": "asr-experimental",
+      "license": "Not selected. No weights were downloaded.",
+      "runtime": "Not installed",
+      "files": [],
+      "sha256": null,
+      "notes": "Owner reported that a Base model failed a valid mixed-language sample. A Turbo benchmark is pending. This checkout did not rerun that sample and did not download a model."
+    },
+    {
+      "id": "qwen2.5-3b",
+      "revision": "qwen2.5:3b",
+      "role": "local-llm",
+      "license": "Qwen research and Apache-2.0 terms, depending on the exact weights",
+      "runtime": "Ollama CPU path used by INDUS Ops. Not probed on this machine for this package.",
+      "files": [],
+      "sha256": null,
+      "notes": "Default Ops model card. The weight file is not in git and has no recorded hash here."
+    }
+  ]
+}

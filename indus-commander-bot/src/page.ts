@@ -1,3 +1,4 @@
+import { commandNav, commandStyles } from '../../indus-bot-core/src/identity';
 export function commanderPage(): string {
   return `<!doctype html>
 <html lang="en">
@@ -84,22 +85,25 @@ export function commanderPage(): string {
       .controls { width:100%; justify-content:space-between; }
     }
     @media (prefers-reduced-motion: reduce) { .live i { animation:none; } }
-  </style>
+  ${commandStyles}
+</style>
 </head>
 <body>
 <canvas id="orb" aria-hidden="true"></canvas>
 <div class="ui">
+  ${commandNav('commander')}
   <header>
-    <div><div class="mark">INDUS COMMAND</div><h1 id="title">Morning watch</h1></div>
+    <div><div class="mark">INDUS COMMANDER</div><h1 id="title">Morning watch</h1></div>
     <div class="controls">
-      <span class="live" id="live"><i></i><span id="pause">Live</span></span>
+      <span class="live" id="live"><i></i><span id="pause">Connecting</span></span>
+
       <button id="plan" type="button">Run the day</button>
     </div>
   </header>
   <div class="layout">
     <section><h2>THOUGHTS</h2><div class="scroll" id="thoughts"></div></section>
     <section class="fleet"><h2>FLEET</h2><div class="scroll"><svg id="graph" viewBox="0 0 720 470" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Fleet graph"></svg>
-      <div class="legend"><span class="l-live">Running</span><span class="l-warn">Needs a look</span><span class="l-bad">Unreachable</span></div>
+      <div class="legend"><span class="l-idle">Online, idle</span><span class="l-live">Running</span><span class="l-warn">Needs a look</span><span class="l-bad">Unreachable</span></div>
       <p id="why">Decisions show their reasoning here.</p></div></section>
     <section><h2>GOALS</h2><textarea id="goals" aria-label="Goals" placeholder="Grow organic traffic for MailForge. Keep every public reply in the inbox."></textarea>
       <div class="row"><button id="save" type="button">Save goals</button><span class="note" id="saved"></span></div></section>
@@ -132,14 +136,14 @@ export function commanderPage(): string {
       ctx.arc(x + Math.cos(dot.a) * dot.r * dpr, y + Math.sin(dot.a * 1.3) * dot.r * 0.62 * dpr, 2.2 * dpr, 0, 7);
       ctx.stroke();
     }
-    requestAnimationFrame(frame);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
   function headers(){ const h = {'content-type':'application/json'}; if (window.__INDUS_CSRF__) h['x-csrf-token'] = window.__INDUS_CSRF__; return h; }
   async function api(path, opts){
     const res = await fetch(path, Object.assign({headers: headers()}, opts || {}));
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
   }
@@ -188,11 +192,11 @@ export function commanderPage(): string {
 
   function drawGraph(fleet, levels){
     const W = 720, H = 470, cx = W / 2, cy = H / 2, rx = 250, ry = 165, n = fleet.length;
-    if (!n) { $('graph').innerHTML = '<text class="label" x="'+cx+'" y="'+cy+'" text-anchor="middle">No bots have registered yet.</text>'; return; }
+    if (!n) { $('graph').innerHTML = '<text class="label" x="'+cx+'" y="'+cy+'" text-anchor="middle">Fleet data unavailable.</text>'; return; }
     const nodes = fleet.map((bot, i) => {
       const a = -Math.PI / 2 + i / n * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
       const side = c > 0.3 ? 1 : c < -0.3 ? -1 : 0;
-      return { id: bot.id, level: levels[bot.id] || 'ok', x: cx + c * rx, y: cy + s * ry,
+      return { id: bot.id, level: levels[bot.id] || 'unknown', x: cx + c * rx, y: cy + s * ry,
         lx: cx + c * rx + side * 16, ly: cy + s * ry + (side ? 4 : (s < 0 ? -16 : 24)), anchor: side > 0 ? 'start' : side < 0 ? 'end' : 'middle' };
     });
     $('graph').innerHTML = nodes.map(p => '<line class="spoke" x1="'+cx+'" y1="'+cy+'" x2="'+p.x.toFixed(1)+'" y2="'+p.y.toFixed(1)+'"/>').join('')
@@ -203,7 +207,7 @@ export function commanderPage(): string {
   function draw(data){
     const thoughts = data.thoughts || [];
     pulse = data.paused ? 0.15 : Math.min(1, 0.35 + thoughts.length / 20);
-    $('pause').textContent = data.paused ? 'Paused' : 'Live';
+    $('pause').textContent = data.paused ? 'Paused' : 'Feed connected';
     $('live').className = 'live' + (data.paused ? ' paused' : '');
     $('title').textContent = data.paused ? 'Holding' : 'Morning watch';
 
@@ -220,7 +224,7 @@ export function commanderPage(): string {
     if (data.goals && document.activeElement !== $('goals')) $('goals').value = data.goals;
   }
 
-  async function refresh(){ try { draw(await api('api/feed')); } catch (error) { $('why').textContent = error.message; } }
+  async function refresh(){ try { draw(await api('api/feed')); } catch (error) { $('pause').textContent = 'Unavailable'; $('live').className = 'live paused'; $('why').textContent = error.message; } }
   $('plan').onclick = async () => {
     const btn = $('plan'); btn.disabled = true; btn.textContent = 'Queuing…';
     try { await api('api/jobs/run', { method:'POST', body: JSON.stringify({ task:'plan', dryRun:false }) }); btn.textContent = 'Queued'; }

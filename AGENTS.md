@@ -1,0 +1,2 @@
+# INDUS backend
+Use Node 22 and the root npm lockfile. Run npm test, npm run typecheck --workspaces --if-present and the isolated checks in docs/ORDER_002.md. The hub owns registration and orchestration, indus-bot-core owns shared service behavior and the scheduler owns job timing. Use synthetic state, loopback ports and held jobs. Keep credentials, private data and model files outside Git. Do not run live release commands, activate schedules, deploy or merge without owner authorization.

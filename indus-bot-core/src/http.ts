@@ -83,7 +83,16 @@ export function execCommand(command: string, args: string[], timeoutMs = 8000): 
   });
 }
 
+const PLAIN_ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+export function assertPlainRecipient(value: string): string {
+  const to = value.trim();
+  if (!PLAIN_ADDRESS.test(to)) throw new Error('Recipient must be one plain address.');
+  return to;
+}
+
 export async function sendMail(smtp: SmtpConfig, mail: { to: string; subject: string; text: string }): Promise<void> {
+  const to = assertPlainRecipient(mail.to);
   if (!smtp.host || !smtp.from) throw new Error('SMTP is not configured.');
   const transport = nodemailer.createTransport({
     host: smtp.host,
@@ -91,7 +100,7 @@ export async function sendMail(smtp: SmtpConfig, mail: { to: string; subject: st
     secure: smtp.secure,
     auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
   });
-  await transport.sendMail({ from: smtp.from, to: mail.to, subject: mail.subject, text: mail.text });
+  await transport.sendMail({ from: smtp.from, to, subject: mail.subject, text: mail.text });
 }
 
 export function bearer(header: string | undefined): string {

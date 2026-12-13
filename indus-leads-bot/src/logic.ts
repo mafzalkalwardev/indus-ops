@@ -49,5 +49,6 @@ export async function run(ctx: TaskContext): Promise<TaskResult> {
     try { text = String((extractJson(proposal.text) as { proposal?: string }).proposal || text); } catch { /* fallback */ }
     ctx.propose({ type: 'lead_proposal', title: lead.title, summary: `${lead.source} · score ${score}`, body: text, payload: { url: lead.url, source: lead.source } });
   }
+  if (!ctx.dryRun && fresh) await ctx.emit?.('lead.found', { count: fresh });
   return { summary: fresh ? `Drafted ${fresh} proposal${fresh === 1 ? '' : 's'} from public listings.` : 'No new leads above the score line.' };
 }

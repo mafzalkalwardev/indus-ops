@@ -1,6 +1,8 @@
+import { commandNav, commandStyles } from '../../indus-bot-core/src/identity';
 import path from 'node:path';
 import { createBotService, type BotDeps } from '@indus/bot-core';
 import { backoffMs, canStart, dueJobs, followingRun, reconcile, type SchedJob } from './engine';
+import { cancelOnceJob, insertOnceJob, reportJobResult, taskPayload } from './once';
 
 type BotTarget = { botId: string; baseUrl: string };
 
@@ -104,6 +106,7 @@ function board(deps: BotDeps) {
 }
 
 async function tick(db: BotDeps['db'], settings: Record<string, unknown>, env: NodeJS.ProcessEnv, log: (level: 'info' | 'warn' | 'error', message: string) => void) {
+  if (env.INDUS_HOLD_JOBS === '1') return '';
   const now = new Date();
   const jobs = dueJobs(listJobs(db), now);
   const live = listJobs(db).filter((job) => running.has(job.id)).map((job) => ({ botId: job.botId, groupName: job.groupName }));
@@ -131,7 +134,7 @@ async function runJob(db: BotDeps['db'], job: SchedJob, baseUrl: string, env: No
     const response = await fetch(new URL('/api/internal/tasks', baseUrl), {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ task: job.task, payload: job.payload, dryRun: false }),
+      body: JSON.stringify({ task: job.task, payload: taskPayload(job.payload), dryRun: false }),
       signal: AbortSignal.timeout(Number(env.LLM_TIMEOUT_MS || 240_000) + 20_000),
     });
     const body = await response.json().catch(() => ({})) as { error?: string; summary?: string };
@@ -140,10 +143,14 @@ async function runJob(db: BotDeps['db'], job: SchedJob, baseUrl: string, env: No
     db.prepare(`UPDATE sched_jobs SET status = ?, retries = 0, next_run = ?, last_error = NULL WHERE id = ?`)
       .run(job.kind === 'once' ? 'done' : 'scheduled', next, job.id);
     log('info', `${job.botId} ${job.task} finished. ${body.summary || ''}`);
+    await reportJobResult(env, job, 'done', '', 0, String(body.summary || '')).catch((reportError: unknown) => {
+      log('warn', `Could not record ${job.botId} ${job.task} on the hub: ${reportError instanceof Error ? reportError.message : reportError}`);
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const retries = job.retries + 1;
-    if (retries > maxRetries) {
+    const gaveUp = retries > maxRetries;
+    if (gaveUp) {
       const next = followingRun(job, new Date());
       db.prepare(`UPDATE sched_jobs SET status = ?, retries = 0, next_run = ?, last_error = ? WHERE id = ?`)
         .run(job.kind === 'once' ? 'error' : 'scheduled', next, message, job.id);
@@ -154,6 +161,9 @@ async function runJob(db: BotDeps['db'], job: SchedJob, baseUrl: string, env: No
         .run(retries, next, message, job.id);
       log('warn', `${job.botId} ${job.task} retry ${retries}: ${message}`);
     }
+    await reportJobResult(env, job, gaveUp ? 'error' : 'retry', message, retries).catch((reportError: unknown) => {
+      log('warn', `Could not record ${job.botId} ${job.task} on the hub: ${reportError instanceof Error ? reportError.message : reportError}`);
+    });
   } finally {
     running.delete(job.id);
   }
@@ -191,25 +201,19 @@ function installInternal(app: import('express').Express, deps: BotDeps) {
   });
 
   app.post('/api/internal/jobs', (req, res, next) => guard(req, res, token, next), (req, res) => {
-    const botId = String(req.body?.botId || '');
-    const task = String(req.body?.task || '');
-    const known = db.prepare(`SELECT base_url FROM sched_bots WHERE bot_id = ?`).get(botId);
-    if (!known) {
-      res.status(404).json({ error: `${botId} has not registered.` });
-      return;
-    }
-    const key = `once-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const when = String(req.body?.runAt || new Date().toISOString());
-    const id = Number(db.prepare(`INSERT INTO sched_jobs (bot_id, key, task, group_name, next_run, status, kind, max_retries, payload_json)
-      VALUES (?, ?, ?, ?, ?, 'scheduled', 'once', 3, ?)`).run(
-      botId,
-      key,
-      task,
-      String(req.body?.group || 'default'),
-      when,
-      JSON.stringify(req.body?.payload || {}),
-    ).lastInsertRowid);
-    res.status(201).json({ ok: true, id });
+    const result = insertOnceJob(db, {
+      botId: String(req.body?.botId || ''),
+      task: String(req.body?.task || ''),
+      group: String(req.body?.group || 'default'),
+      runAt: String(req.body?.runAt || new Date().toISOString()),
+      payload: req.body?.payload,
+      idempotencyKey: req.body?.idempotencyKey,
+    });
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/internal/jobs/:id/cancel', (req, res, next) => guard(req, res, token, next), (req, res) => {
+    res.json(cancelOnceJob(db, Number(req.params.id)));
   });
 
   app.get('/api/internal/state', (req, res, next) => guard(req, res, token, next), (_req, res) => {
@@ -274,8 +278,10 @@ function page(): string {
   .empty { color:var(--muted); }
   @media (max-width:700px) { .job { grid-template-columns:1fr; } header, main { padding-left:14px; padding-right:14px; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
+${commandStyles}
 </style></head>
 <body>
+  ${commandNav('scheduler')}
 <header><div><p class="mark">INDUS · TIME</p><h1>Scheduler</h1></div>
 <div class="row"><span class="state"><i></i><span id="state">Loading…</span></span><button id="pause" type="button">Pause all</button></div></header>
 <main><div class="lane" id="lane"><p class="empty">Loading the board…</p></div></main>
@@ -300,7 +306,7 @@ function page(): string {
   document.getElementById('pause').onclick = async (event) => {
     const button = event.target; button.disabled = true;
     const paused = button.dataset.paused === '1';
-    try { await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() }); await load(); } finally { button.disabled = false; }
+    try { const result = await fetch(paused ? 'api/resume' : 'api/pause', { method:'POST', headers: headers() }); if (!result.ok) throw new Error('Scheduler control unavailable'); await load(); } catch (error) { document.getElementById('state').textContent = error.message; } finally { button.disabled = false; }
   };
   load(); setInterval(() => { if (!document.hidden) load(); }, 4000);
 </script>

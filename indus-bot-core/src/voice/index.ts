@@ -1,0 +1,12 @@
+export { silenceWav, pcmToWav, wavDurationMs } from './wav';
+export { detectLanguage, speechSpans } from './language';
+export type { SpeechLanguage, SpeechSpan } from './language';
+export { AGENT_VOICES, AFZAL_V2, KOKORO_V1_ENGLISH, assignmentReport, voiceFor } from './registry';
+export type { AgentVoice } from './registry';
+export { planDelivery, silenceFor } from './delivery';
+export type { Mood, DeliverySettings } from './delivery';
+export { applyPronunciation, DEFAULT_PRONUNCIATIONS } from './pronounce';
+export { defaultVoicePaths, probeVoiceAssets } from './assets';
+export type { VoicePaths } from './assets';
+export { createVoiceService, kokoroLoadCount, resetVoiceRuntime } from './service';
+export type { SpeakResult, VoiceChunk } from './service';

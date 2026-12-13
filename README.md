@@ -8,6 +8,8 @@ INDUS Ops is the self-hosted operations fleet for [INDUS Web Agency](https://ind
 
 The local model is Ollama on CPU. Default model: `qwen2.5:3b` (Q4). Change `LLM_MODEL` if you want `llama3.2:3b` or a smaller `qwen2.5:1.5b`. No paid API is required. A free OpenAI-compatible server can be swapped in later with `INDUS_LLM_PROVIDER=openai-compatible`.
 
+The portable engine in [indus-engine](indus-engine/) is the shared piece for this repo and for INDUS AI OS. It resolves a home directory, reports hardware, keeps the voice map, and exports an offline bundle. It does not deploy the VPS and it does not download model weights. See [docs/ENGINE.md](docs/ENGINE.md) and [docs/MIGRATION.md](docs/MIGRATION.md).
+
 Bots share one LLM lock, so inference never overlaps video renders. Idle bots are small Node processes.
 
 ## Services
@@ -80,13 +82,7 @@ sudo bash deploy/install-vps.sh
 
 The script installs Ollama and the model, creates the `indus` user, writes `/opt/indus/.env`, and enables one systemd unit per service.
 
-Upgrades:
-
-```bash
-sudo rsync -a --exclude node_modules --exclude data --exclude .env ./ /opt/indus/
-sudo -u indus bash -lc 'cd /opt/indus && npm install'
-sudo systemctl restart 'indus-*'
-```
+Upgrades use `deploy/release-rc1.sh`. Do not rsync the tree with an unanchored `--exclude shared` or `--exclude data`. Those filters also skip directories inside installed packages, including `nodemailer/lib/shared`. The current procedure is `docs/V2_0_0_RC5.md`.
 
 Backups:
 
@@ -94,7 +90,13 @@ Backups:
 sudo bash deploy/backup.sh
 ```
 
-Treat `/opt/indus/backups` as secret. Keep 14 days, then copy the directory off the box.
+Each run copies every SQLite database with the online backup API, plus the encrypted intelligence snapshots, the `encryption.key` and role token files that the encrypted data needs, `.env` and the nginx config. It checks each copy with `PRAGMA integrity_check`, writes `SHA256SUMS`, and stops with an error if anything is missing or damaged. Backups go to `/var/backups/indus-data/<UTC time>` (root only, 0700), outside the install, because a release replaces the install tree. They are kept for 14 days. They contain secrets, so copy them off the server privately. To check one again later, including a copy taken off the server:
+
+```bash
+sudo bash deploy/backup.sh --verify /var/backups/indus-data/<UTC time>
+```
+
+Older releases wrote to `/opt/indus/backups`. Releases now carry that folder over unchanged. Move it off the server once you have a new verified backup.
 
 ## License
 
