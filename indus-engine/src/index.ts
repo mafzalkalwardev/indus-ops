@@ -9,3 +9,4 @@ export type { EngineRoots } from './home';
 export { loadModelCatalog, reportModels, hashFile } from './models';
 export type { ModelRecord, ModelFileReport } from './models';
 export * from './personality'
+export * from './intelligence'

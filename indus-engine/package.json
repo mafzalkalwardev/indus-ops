@@ -17,9 +17,12 @@
     "accept": "vitest run"
   },
   "dependencies": {
-    "@indus/bot-core": "1.0.0"
+    "@indus/bot-core": "1.0.0",
+    "csv-parse": "^7.0.3",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
+    "@types/yauzl": "^3.4.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.1.1"

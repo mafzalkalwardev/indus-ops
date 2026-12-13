@@ -85,6 +85,19 @@ export function adapt(
   turn: Turn,
   preference?: string,
 ) {
+  if (
+    !["personal", "meeting", "client", "incident", "business"].includes(
+      turn.context,
+    ) ||
+    typeof turn.text !== "string" ||
+    (turn.task !== undefined &&
+      !["technical", "report", "decision", "chat"].includes(turn.task)) ||
+    (turn.language !== undefined &&
+      !["English", "Urdu", "Sindhi", "mixed"].includes(turn.language)) ||
+    (turn.feedback !== undefined &&
+      !["concise", "detailed"].includes(turn.feedback))
+  )
+    throw Error("Invalid turn");
   const cue = Object.entries(cues).find(([, pattern]) =>
     pattern.test(turn.text),
   )?.[0];

@@ -14,3 +14,6 @@ data/
 *.sqlite-*
 agent-tools/
 .DS_Store
+
+# Local encrypted intelligence and atomic snapshots
+*.intelligence*
