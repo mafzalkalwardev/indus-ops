@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { openIntelligence } from "@indus/engine";
+import { engineKey, intelligenceRoot } from "./intelligence-routes";
 
 function privateFile(path: string, limit: number) {
   const fd = openSync(
@@ -39,7 +40,8 @@ async function main() {
     privateFile(join(root, "encryption.key"), 256).toString()
   ).trim();
   if (!/^[0-9a-f]{64}$/i.test(secret)) throw Error();
-  const v = openIntelligence(root, workspace, Buffer.from(secret, "hex"));
+  // Same store and key derivation as the running hub.
+  const v = openIntelligence(intelligenceRoot(root), workspace, engineKey(Buffer.from(secret, "hex")));
   switch (action) {
     case "survey":
       if (confirmation !== "--attest-independent-approved") throw Error();

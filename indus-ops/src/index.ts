@@ -32,7 +32,7 @@ import { fleetIdentity } from './fleet-auth';
 import { escapeHtml, forwardHeaders, isBotId, publicTarget } from './proxy-policy';
 import { hubPage } from './page';
 import { registerVoiceRoutes } from './voice-routes';
-import { registerIntelligence } from './intelligence-routes';
+import { engineKey, intelligenceRoot, registerIntelligence } from './intelligence-routes';
 
 const env = process.env;
 const dataDir = path.resolve(env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -559,7 +559,8 @@ const repoRoot = env.INDUS_ROOT
   : existsSync(path.join(process.cwd(), 'indus-ops', 'package.json'))
     ? process.cwd()
     : path.resolve(process.cwd(), '..');
-registerAdaptive(app, requireUser, dataDir, ownerKey);
+// One encrypted store per workspace: the Personality tab and the adaptive API share it.
+registerAdaptive(app, requireUser, intelligenceRoot(dataDir), engineKey(ownerKey));
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 registerIntelligence(app, { ownerKey, dataDir, requireUser });
 
