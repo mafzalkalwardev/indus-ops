@@ -20,6 +20,7 @@ npm ci --no-audit --no-fund --prefer-offline
 npm test
 npm run typecheck --workspaces --if-present
 node_modules/.bin/tsc -p indus-ops
+node_modules/.bin/tsc -p indus-commander-bot
 node scripts/check-operations.mjs
 npm prune --omit=dev --no-audit --no-fund --offline
 node deploy/check-runtime.mjs .

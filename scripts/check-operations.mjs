@@ -52,6 +52,14 @@ try {
   const setup = await request('setup', {}, { username: 'fixture', password: secret(), token: env.INDUS_SETUP_TOKEN });
   assert.equal(setup.status, 200);
   const owner = { cookie: setup.headers.get('set-cookie').split(';')[0] };
+  const { csrf } = await setup.json();
+  const daily = base + '/api/v1/workspaces/agency/daily/briefing';
+  const save = headers => fetch(daily, {
+    method: 'PUT', headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ time: '08:00', timeZone: 'America/New_York', priority: 5, notifyAfterFailures: 2, permission: 'preview' }),
+  });
+  assert.equal((await save(owner)).status, 403);
+  assert.deepEqual(await (await save({ ...owner, 'x-csrf-token': csrf })).json(), { ok: true, active: false });
   const fleet = { authorization: 'Bearer ' + env.INDUS_BOT_TOKEN, 'x-indus-bot': 'monitor' };
   assert.equal((await request('v1/operations', fleet)).status, 401);
   assert.equal((await request('v1/operations?after=-1', owner)).status, 400);
@@ -66,6 +74,9 @@ try {
   await start();
   assert.equal((await request('v1/missions/' + workflowId)).status, 401);
   const report = await (await request('v1/missions/' + workflowId, owner)).json();
+  const readDaily = async workspace => (await (await request('v1/workspaces/' + workspace + '/daily', owner)).json()).plan;
+  assert.equal((await readDaily('agency'))[0].timeZone, 'America/New_York');
+  assert.ok((await readDaily('personal')).every(item => item.timeZone === 'Asia/Karachi' && !item.active));
   assert.equal(report.state, 'planned');
   assert.equal((await request('internal/commander/reports', fleet)).status, 403);
   const { reports } = await (await request('internal/commander/reports', commander)).json();

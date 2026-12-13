@@ -1,3 +1,4 @@
+import { registerDaily } from './daily';
 import { missionReport, registerOperations } from './operations';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -428,6 +429,7 @@ function requireUser(req: express.Request, res: express.Response, next: express.
 }
 
 registerOperations(app, db, requireUser);
+registerDaily(app, db, requireUser);
 
 app.get('/api/overview', requireUser, async (_req, res) => {
   const list = await fleetState();
