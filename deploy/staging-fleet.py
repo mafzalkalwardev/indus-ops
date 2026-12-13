@@ -34,7 +34,8 @@ def units_of(root):
 
 def wait_healthy(unit, proc, url):
     expected = unit if unit == 'indus-ops' else unit[6:-4]
-    for _ in range(600):
+    deadline = time.monotonic() + 180  # Slow or emulated hosts start Node much later.
+    while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f'{unit} exited {proc.returncode}')
         try:
@@ -63,7 +64,7 @@ def main():
     processes = []
     ports = {}
 
-    def stop(*_):
+    def cleanup():
         for proc in reversed(processes):
             if proc.poll() is None:
                 proc.terminate()
@@ -72,6 +73,9 @@ def main():
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+    def stop(*_):
+        cleanup()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, stop)
@@ -109,8 +113,9 @@ def main():
                     print(f'{unit} exited {proc.returncode}', flush=True)
             time.sleep(2)
     except BaseException:
+        # A failed start must exit non-zero with its reason, after stopping every child.
         if not isinstance(sys.exc_info()[1], SystemExit):
-            stop()
+            cleanup()
         raise
 
 
