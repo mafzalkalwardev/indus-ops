@@ -14,6 +14,10 @@ echo 'INDUS_BOT_TOKEN=fixture' > "$dest/.env"
 chmod 600 "$dest/.env"
 echo 'enc:v1:000000000000000000000000:00000000000000000000000000000000:00' > "$dest/indus-ops/data/intelligence/personal.intelligence"
 : > "$dest/indus-ops/data/intelligence/personal.intelligence.lock"
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$dest/indus-ops/data/encryption.key"
+cp "$dest/indus-ops/data/encryption.key" "$dest/shared/encryption.key"
+echo fixture-role-token > "$dest/shared/commander.token"
+chmod 600 "$dest"/indus-ops/data/encryption.key "$dest"/shared/*.key "$dest"/shared/*.token
 # Leave the last row only in the WAL, as a running service would.
 python3 - "$dest" <<'PY'
 import os, sqlite3, sys
@@ -38,6 +42,9 @@ copy="$(sed -n 's/^Verified backup in \(.*\)\. It contains.*/\1/p' "$WORK/log")"
 [[ "$(stat -c %a "$copy/install/.env")" == 600 ]] && grep -q fixture "$copy/install/.env"
 grep -q '^enc:v1:' "$copy/install/indus-ops/data/intelligence/personal.intelligence"
 [[ ! -e "$copy/install/indus-ops/data/intelligence/personal.intelligence.lock" ]]
+for f in indus-ops/data/encryption.key shared/encryption.key shared/commander.token; do
+  cmp -s "$dest/$f" "$copy/install/$f" && [[ "$(stat -c %a "$copy/install/$f")" == 600 ]]
+done
 [[ -z "$(find "$copy" -name '*-wal' -o -name '*-shm')" ]]
 [[ -z "$(find "$WORK/tmp" -mindepth 1)" ]]
 python3 - "$copy/install" <<'PY'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verified copy of every INDUS SQLite database, the encrypted intelligence
-# snapshots, .env and the nginx config.
+# snapshots, the key and role token files, .env and the nginx config.
 #
 #   sudo bash deploy/backup.sh                 take a backup
 #   sudo bash deploy/backup.sh --verify DIR    re-check an existing backup
@@ -56,6 +56,7 @@ if (mode === 'verify') {
   const roots = ['shared', 'data', ...readdirSync(dest).filter((n) => n.startsWith('indus-')).map((n) => join(n, 'data'))];
   let databases = 0;
   let snapshots = 0;
+  let secrets = 0;
   for (const root of roots) {
     const dir = join(dest, root);
     if (!existsSync(dir) || !lstatSync(dir).isDirectory()) continue;
@@ -67,6 +68,13 @@ if (mode === 'verify') {
         try { await db.backup(target); } finally { db.close(); }
         check(target, false);
         databases++;
+      } else if (file.endsWith('/encryption.key') || file.endsWith('.token')) {
+        // Without these the encrypted owner memory, settings and snapshots cannot be read.
+        const data = readFileSync(file);
+        if (!data.length || data.length > 4096) throw Error(`${file} is not a key or token file.`);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, data, { flag: 'wx', mode: 0o600 });
+        secrets++;
       } else if (file.endsWith('.intelligence')) {
         // Written by temp file and rename, so one read is one whole version.
         const data = readFileSync(file, 'utf8');
@@ -78,7 +86,7 @@ if (mode === 'verify') {
     }
   }
   if (!databases) throw Error(`No SQLite database under ${dest}. Nothing was backed up.`);
-  console.log(`Copied ${databases} SQLite databases and ${snapshots} intelligence snapshots.`);
+  console.log(`Copied ${databases} SQLite databases, ${snapshots} intelligence snapshots and ${secrets} key or token files.`);
 }
 NODE
 
