@@ -39,3 +39,9 @@ dialog button{margin:4px}
 #app>nav button:hover,.hq button.ghost:hover{background:#1b3243}
 @media(max-width:760px){#app>nav{flex-wrap:wrap;padding:8px}#app>nav button{font-size:13px;padding:6px 9px}.hq{padding:14px}.fleet-kpis{grid-template-columns:1fr 1fr}#mapbox{max-height:52vh}}
 @media(prefers-reduced-motion:reduce){*,*::after,*::before{animation:none!important;transition:none!important}}
+#mapbox>svg{min-width:0}
+#snapshot,#infra{display:grid;gap:16px;min-width:0}
+#pickAgent{width:auto;margin-left:auto}
+#neural-room .bar{margin-bottom:12px}
+#neural-room h2{margin:0}
+@media(max-width:760px){#neural-room{padding:10px}#mapbox button{font-size:15px}#mapbox button small{font-size:14px}}
