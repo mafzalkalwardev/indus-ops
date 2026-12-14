@@ -158,7 +158,7 @@ health_one() {
   fi
   local attempt pid
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if curl --max-time 3 --retry 0 -fsS "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/check-health.py" "$name" "$port"; then
       return 0
     fi
     if direct && [[ -f "${DEST}/.run/pids" ]]; then

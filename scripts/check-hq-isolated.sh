@@ -10,7 +10,7 @@ trap 'kill "$hub" 2>/dev/null || true; wait "$hub" || true; rm -rf -- "$work"' E
 for i in {1..100}; do
   kill -0 "$hub"
   if curl --noproxy '*' -fs "http://127.0.0.1:$port/healthz" >/dev/null; then
-    HQ_PORT="$port" HQ_SCREENSHOTS="$work/shots" node scripts/check-headquarters.mjs
+    HQ_PORT="$port" HQ_SCREENSHOTS="${HQ_SCREENSHOTS:-$work/shots}" node scripts/check-headquarters.mjs
     exit
   fi
   sleep .1

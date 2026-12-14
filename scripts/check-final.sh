@@ -23,6 +23,7 @@ git archive HEAD | tar -x -C "$work/build"
   node scripts/evaluate-adaptive.mjs
   node indus-ops/live/check.mjs
   bash scripts/check-hq-isolated.sh
+  bash deploy/test-backup.sh
   npm prune --omit=dev
   node deploy/check-runtime.mjs .
   mv indus-ops/src/headquarters.js "$work/held.js"
@@ -32,7 +33,7 @@ git archive HEAD | tar -x -C "$work/build"
   python3 deploy/test-fleet.py .
 )
 python3 deploy/test-placement.py
-for t in upgrade-symlink rollback-data-symlink node-modules-symlink release-fixture archive-verify; do
+for t in chown-symlink upgrade-symlink rollback-data-symlink node-modules-symlink release-fixture archive-verify; do
   bash "deploy/test-$t.sh"
 done
 if [[ ${1:-} != --without-transaction ]]; then bash deploy/test-production-artifact.sh; fi

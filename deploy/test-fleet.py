@@ -60,7 +60,13 @@ def check(root, home):
                 ready(unit)
         for unit in units:
             ready(unit)
+            subprocess.run([sys.executable, str(Path(__file__).with_name('check-health.py')),
+                            unit, str(ports[unit][1].rsplit(':', 1)[1])], check=True)
             print(unit, 'healthy')
+        wrong_service_port = ports['indus-scheduler-bot'][1].rsplit(':', 1)[1]
+        wrong_service = subprocess.run([sys.executable, str(Path(__file__).with_name('check-health.py')),
+                                        'indus-ops', wrong_service_port], check=False)
+        assert wrong_service.returncode == 1, 'Wrong service passed the release health probe'
         with sqlite3.connect(home / 'indus-ops/hub.sqlite') as db:
             for _ in range(50):
                 registered = dict(db.execute('SELECT id,base_url FROM registry'))
