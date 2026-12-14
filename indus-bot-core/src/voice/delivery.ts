@@ -33,7 +33,7 @@ export type DeliveryPiece = {
   speed: number;
 };
 
-export function planDelivery(text: string, settings: DeliverySettings, mood: Mood, caps: EngineCaps, forced?: SpeechLanguage | 'auto'): { pieces: DeliveryPiece[]; stripped: string[]; withheld: SpeechLanguage[] } {
+export function planDelivery(text: string, settings: DeliverySettings, mood: Mood, caps: EngineCaps, forced?: SpeechLanguage | 'auto', maxPiece?: number): { pieces: DeliveryPiece[]; stripped: string[]; withheld: SpeechLanguage[] } {
   const stripped: string[] = [];
   const cleaned = text.replace(MARKUP, (token) => {
     stripped.push(token);
@@ -41,7 +41,7 @@ export function planDelivery(text: string, settings: DeliverySettings, mood: Moo
   }).replace(/\s+/g, ' ').trim();
   const moodTune = MOOD[mood] || MOOD.professional;
   const pauseMs = Math.round(clamp(settings.pauseMs, 80, 800) * moodTune.pause);
-  const speed = round2(clamp(settings.speed, 0.8, 1.3) * moodTune.speed);
+  const speed = round2(clamp(settings.speed * moodTune.speed, 0.8, 1.3));
   const pieces: DeliveryPiece[] = [{ kind: 'silence', text: '', language: 'none', speakable: false, pauseMs: moodTune.thinkMs, speed }];
   const sentences = cleaned.split(/(?<=[.!?۔])\s+/).filter(Boolean);
   const withheld = new Set<SpeechLanguage>();
@@ -63,7 +63,14 @@ export function planDelivery(text: string, settings: DeliverySettings, mood: Moo
         continue;
       }
       spokeThisSentence = true;
-      pieces.push({ kind: 'speech', text: span.text.trim(), language: 'en', speakable: true, pauseMs: 0, speed });
+      let remaining = span.text.trim();
+      while (maxPiece && remaining.length > maxPiece) {
+        const word = remaining.lastIndexOf(' ', maxPiece);
+        const end = word > 0 ? word : maxPiece;
+        pieces.push({ kind: 'speech', text: remaining.slice(0, end), language: 'en', speakable: true, pauseMs: 0, speed });
+        remaining = remaining.slice(end).trimStart();
+      }
+      if (remaining) pieces.push({ kind: 'speech', text: remaining, language: 'en', speakable: true, pauseMs: 0, speed });
     }
     if (spokeThisSentence) spokenSentences += 1;
     pieces.push({ kind: 'silence', text: '', language: 'none', speakable: false, pauseMs, speed });

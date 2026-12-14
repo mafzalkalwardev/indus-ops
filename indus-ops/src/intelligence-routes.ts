@@ -17,6 +17,7 @@ type Deps = {
   ownerKey: Buffer;
   dataDir: string;
   requireUser: express.RequestHandler;
+  invalidateWorkspace?: (workspace: string) => void;
 };
 
 // A separate key for the engine store, derived from the hub's owner key, so
@@ -89,13 +90,17 @@ export function registerIntelligence(app: express.Express, deps: Deps) {
 
   app.post('/api/v1/workspaces/:workspace/proposals/:id', deps.requireUser, handle((req) => {
     if (typeof req.body?.approve !== 'boolean') throw Error('Owner approval required');
-    return { personality: open(req.params.workspace).review(req.params.id, req.body.approve) ?? null };
+    const personality = open(req.params.workspace).review(req.params.id, req.body.approve) ?? null;
+    if (req.body.approve) deps.invalidateWorkspace?.(req.params.workspace);
+    return { personality };
   }));
 
   app.post('/api/v1/workspaces/:workspace/personality/:agent/rollback', deps.requireUser, handle((req) => {
     const version = Number(req.body?.version);
     if (!Number.isInteger(version)) throw Error('Unknown version');
-    return { personality: open(req.params.workspace).rollback(req.params.agent, version) };
+    const personality = open(req.params.workspace).rollback(req.params.agent, version);
+    deps.invalidateWorkspace?.(req.params.workspace);
+    return { personality };
   }));
 
   // Body is the CSV or one-CSV ZIP itself. The consent header is the owner's
@@ -106,6 +111,7 @@ export function registerIntelligence(app: express.Express, deps: Deps) {
     if (!mode || !Buffer.isBuffer(req.body)) throw Error('Invalid anonymous survey');
     const owner = open(req.params.workspace);
     const result = await owner.importSurvey(req.body, { independentAndApproved: true, mode });
+    deps.invalidateWorkspace?.(req.params.workspace);
     return { ...result, survey: owner.surveyStatus() };
   }));
 
@@ -114,12 +120,14 @@ export function registerIntelligence(app: express.Express, deps: Deps) {
     if (!Array.isArray(readers) || !readers.every((r) => typeof r === 'string')) throw Error('Unknown agent');
     const owner = open(req.params.workspace);
     owner.shareSurvey(readers);
+    deps.invalidateWorkspace?.(req.params.workspace);
     return { survey: owner.surveyStatus() };
   }));
 
   app.delete('/api/v1/workspaces/:workspace/survey', deps.requireUser, handle((req) => {
     const owner = open(req.params.workspace);
     owner.deleteSurvey();
+    deps.invalidateWorkspace?.(req.params.workspace);
     return { survey: owner.surveyStatus() };
   }));
 }
