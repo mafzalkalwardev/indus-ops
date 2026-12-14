@@ -4,7 +4,6 @@ import { KOKORO_V1_ENGLISH } from '@indus/bot-core';
 import { loadVoicePref, recentTurns, recordTurn, saveVoicePref } from './conversation';
 import { correctOwner, deleteOwner, ensureOwner, exportOwner, PUBLIC_PROFILE, readKnowledge, recallOwner, refreshKnowledge, rememberOwner, WORKSPACES, OWNER_RULES } from './owner';
 import { prepareOutreach } from './outreach';
-import { importSurveyFindings, readSurveyFindings } from './survey';
 
 type Sqlite = InstanceType<typeof Database>;
 type Voice = ReturnType<typeof import('@indus/bot-core').createVoiceService>;
@@ -119,16 +118,6 @@ export function registerVoiceRoutes(app: Express, deps: {
     const captured = Number(req.body?.bytes) > 0 ? ' The captured audio was discarded and was not stored.' : '';
     if (!health.whisperReady) return res.status(409).json({ error: `Speech recognition is not installed. English, Urdu, and Sindhi were not guessed from silence.${captured}` });
     return res.status(409).json({ error: `The installed recognizer has not been accepted for Urdu or Sindhi. No transcript was invented.${captured}` });
-  });
-
-  app.get('/api/owner/survey', deps.requireUser, (_req, res) => {
-    res.json({ findings: readSurveyFindings(deps.db, deps.ownerKey), note: 'Survey responses are still being collected. This list contains only imports the owner approved. Opinions are not verified facts.' });
-  });
-
-  app.post('/api/owner/survey', deps.requireUser, (req, res) => {
-    const saved = importSurveyFindings(deps.db, deps.ownerKey, req.body || {});
-    if (!saved.ok) return res.status(400).json(saved);
-    return res.status(201).json(saved);
   });
 
   app.get('/api/owner/memory', deps.requireUser, (req, res) => {

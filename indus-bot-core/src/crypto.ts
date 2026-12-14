@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PREFIX = 'enc:v1:';
@@ -21,17 +21,30 @@ export function decryptString(payload: string, key: Buffer): string {
 }
 
 export function loadKey(envValue: string | undefined, dir: string): Buffer {
-  if (envValue && /^[0-9a-f]{64}$/i.test(envValue.trim())) return Buffer.from(envValue.trim(), 'hex');
+  const parse = (text: string) => {
+    if (!/^[0-9a-f]{64}$/i.test(text.trim())) throw Error('Invalid encryption key. Restore the original key.');
+    return Buffer.from(text.trim(), 'hex');
+  };
+  if (envValue) return parse(envValue);
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'encryption.key');
-  if (existsSync(file)) {
-    const text = readFileSync(file, 'utf8').trim();
-    if (/^[0-9a-f]{64}$/i.test(text)) return Buffer.from(text, 'hex');
+  const read = () => {
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try { return parse(readFileSync(fd, 'utf8')); }
+    finally { closeSync(fd); }
+  };
+  if (existsSync(file)) return read();
+  // Publish only a complete file. Concurrent fleet starters adopt the winner.
+  const temp = file + '.' + randomBytes(16).toString('hex');
+  writeFileSync(temp, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
+  try {
+    linkSync(temp, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  } finally {
+    unlinkSync(temp);
   }
-  const key = randomBytes(32);
-  writeFileSync(file, key.toString('hex'), { mode: 0o600 });
-  try { chmodSync(file, 0o600); } catch { /* not unix */ }
-  return key;
+  return read();
 }
 
 function readRoleToken(file: string, fleetToken: string): string {

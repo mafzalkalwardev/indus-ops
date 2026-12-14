@@ -23,7 +23,8 @@ it('answers a failed upstream call with 502 instead of an unhandled rejection', 
   app.use('/r', router);
   app.use(jsonErrors('test'));
   const errors = console.error;
-  console.error = () => {};
+  const logs: unknown[] = [];
+  console.error = (...args) => { logs.push(args); };
   const { url, close } = await serve(app);
   try {
     const down = await fetch(url + '/down', { method: 'POST' });
@@ -36,6 +37,8 @@ it('answers a failed upstream call with 502 instead of an unhandled rejection', 
     expect(bad.status).toBe(400);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(unhandled).toEqual([]);
+    expect(logs.length).toBeGreaterThan(0);
+    expect(JSON.stringify(logs)).not.toMatch(/boom|bug|unreachable|127\.0\.0\.1/);
   } finally {
     console.error = errors;
     process.off('unhandledRejection', onUnhandled);

@@ -176,7 +176,10 @@ it("requires five distinct ballots per direction and explicit sharing", async ()
   expect(await open().importSurvey(csv(1, 4), approved)).toEqual({ added: 0 });
   expect(v.surveyStatus().findings).toEqual([]);
   await v.importSurvey(csv(4, 2), approved);
-  const read = () => open().agent("commander").context(turn).untrusted.survey;
+  const read = () =>
+    open()
+      .agent("commander")
+      .context({ ...turn, text: "survey" }).untrusted.survey;
   expect(read()).toEqual([]);
   v.shareSurvey(["commander"]);
   expect(read()[0].stance).toBe("agree");
