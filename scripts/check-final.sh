@@ -23,6 +23,7 @@ git archive HEAD | tar -x -C "$work/build"
   node scripts/evaluate-adaptive.mjs
   node indus-ops/live/check.mjs
   bash scripts/check-hq-isolated.sh
+  node --import tsx scripts/check-fleet-headquarters.mjs
   npm prune --omit=dev
   node deploy/check-runtime.mjs .
   mv indus-ops/src/headquarters.js "$work/held.js"

@@ -257,3 +257,45 @@ dialog button {
     font-size: 14px;
   }
 }
+
+.fleet-expanded, #neural-room:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: auto;
+  margin: 0;
+  padding: 1rem;
+  background: #111a23;
+}
+#neural-room.fleet-expanded #mapbox > svg, #neural-room:fullscreen #mapbox > svg {
+  max-height: none;
+}
+#mapbox button.speaking {
+  outline: 3px solid #a4f1db;
+  box-shadow: 0 0 20px #58d9b3;
+}
+.fleet-message-link {
+  stroke: #a4f1db;
+  stroke-width: 3;
+  stroke-dasharray: 7 6;
+  animation: fleet-message-pulse .9s linear 2;
+}
+@keyframes fleet-message-pulse { to { stroke-dashoffset: -26; opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .fleet-message-link { animation: none; } }
+.fleet-conversation { margin-block: 1rem 1.6rem; }
+.fleet-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .75rem; align-items: end; }
+.fleet-conversation label { min-width: 0; }
+.fleet-conversation .bar { align-items: center; }
+#fleetMessages { max-height: 30rem; overflow: auto; }
+.fleet-message, .fleet-invite { padding: .8rem; overflow-wrap: anywhere; }
+.fleet-message .bar, .fleet-invite .bar { margin: 0; }
+.fleet-message time, .fleet-message .bar span { color: #b4c5d1; font-size: .85rem; }
+.fleet-invite { border: 1px solid #ab8b49; background: #25251f; margin-block: .6rem; }
+#fleetWave { max-width: 100%; }
+#fleetCompose { margin-block: 1rem; }
+#mapbox button[data-state="warning"] small { color: #ffd397; }
+#mapbox button[data-state="running"] small, #mapbox button.speaking small { color: #a4f1db; }
+#mapbox button.fleet-node-muted small { color: #bac3ce; }
+.fleet-conversation [hidden] { display: none !important; }
+.fleet-conversation .fleet-retention { display: flex; gap: .5rem; align-items: center; white-space: nowrap; }
+.fleet-retention select { width: auto; }

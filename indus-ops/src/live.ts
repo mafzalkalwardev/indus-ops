@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { missionReport } from './operations';
 import { fileURLToPath } from 'node:url';
 import express, { type Express, type RequestHandler } from 'express';
-import { AGENT_VOICES } from '@indus/bot-core';
+import { AGENT_VOICES, type Synth, wavDurationMs } from '@indus/bot-core';
 
 const live = fileURLToPath(new URL('../live/', import.meta.url));
 const voices = new Map(AGENT_VOICES.map(a => [a.agent, a.voiceId]));
@@ -137,8 +137,40 @@ export class LiveQueue {
   }
 }
 
-export function registerLive(app: Express, auth: RequestHandler, db: InstanceType<typeof Database>) {
-  const queue = new LiveQueue();
+// The exact-text path shares the single worker with the lab. It never asks a model to rewrite a stored utterance.
+export function liveSynth(queue: LiveQueue): Synth {
+  return ({ text, voiceId, engine, speed, signal }) => new Promise<Buffer>((resolve, reject) => {
+    if (signal.aborted || engine === 'piper') return reject(Error('Registered voice unavailable.'));
+    let wav: Buffer | null = null;
+    let invalid = false;
+    const stop = () => {
+      queue.cancel(job);
+      reject(Error('Registered speech cancelled.'));
+    };
+    const job: Job = {
+      input: { exact: true, text, voice: voiceId, speed },
+      priority: 0,
+      emit: event => {
+        if (event.type === 'error' || event.type === 'unavailable') invalid = true;
+        if (event.type === 'audio') {
+          if (wav || event.voice !== voiceId || typeof event.wav !== 'string') { invalid = true; return; }
+          const candidate = Buffer.from(event.wav, 'base64');
+          if (!wavDurationMs(candidate)) { invalid = true; return; }
+          wav = candidate;
+        }
+      },
+      finish: () => {
+        signal.removeEventListener('abort', stop);
+        if (invalid || !wav) reject(Error('Registered voice unavailable.'));
+        else resolve(wav);
+      },
+    };
+    if (!queue.add(job)) return reject(Error('Registered speech queue is full.'));
+    signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
+export function registerLive(app: Express, auth: RequestHandler, db: InstanceType<typeof Database>, queue = new LiveQueue()) {
   for (const file of ['client.mjs','capture.mjs','lab.html']) {
     app.get('/api/voice/live/'+file, auth, (_req,res) => {
       res.set('Cache-Control','no-store').sendFile(live+file);

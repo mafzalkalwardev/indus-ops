@@ -425,7 +425,7 @@ export function recentTrace(db: Sqlite, limit = 8): {
 } {
   ensureOrchestration(db);
   return {
-    events: db.prepare(`SELECT event_id, name, bot_id, payload_json, status, created_at FROM events ORDER BY created_at DESC LIMIT ?`).all(limit) as { event_id: string; name: string; bot_id: string; payload_json: string; status: string; created_at: string }[],
+    events: db.prepare(`SELECT event_id, name, bot_id, payload_json, status, created_at FROM events WHERE status<>'fleet' ORDER BY created_at DESC LIMIT ?`).all(limit) as { event_id: string; name: string; bot_id: string; payload_json: string; status: string; created_at: string }[],
     workflows: db.prepare(`SELECT id, event_id, name, event_name, status, created_at FROM workflows ORDER BY id DESC LIMIT ?`).all(limit) as { id: number; event_id: string; name: string; event_name: string; status: string; created_at: string }[],
     dispatches: db.prepare(`SELECT id, event_id, workflow_id, step_index, bot_id, task, reason, idempotency_key, depends_json, status, scheduler_job_id, attempts, last_error FROM dispatches ORDER BY id DESC LIMIT ?`).all(limit) as DispatchRow[],
   };
