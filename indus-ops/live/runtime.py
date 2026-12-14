@@ -1,5 +1,5 @@
 """Local-only inference. One process owns all loaded models."""
-import base64
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import platform
 import tempfile
-import time
+
 import wave
 from functools import lru_cache
 
@@ -17,9 +17,22 @@ os.environ.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', OMP_NUM_THREADS=
                   MKL_NUM_THREADS=str(THREADS), OPENBLAS_NUM_THREADS=str(THREADS))
 
 
+@lru_cache(maxsize=1)
 def hardware():
+    device = os.getenv('INDUS_LIVE_DEVICE','cpu')
+    free = None
+    if device == 'auto':
+        device = 'cpu'
+        try:
+            import torch
+            if torch.cuda.is_available():
+                free = torch.cuda.mem_get_info()[0] // 2**20
+                if free >= 6144:
+                    device = 'cuda'
+        except (ImportError, RuntimeError, OSError):
+            pass
     return dict(platform=platform.system(), arch=platform.machine(), threads=THREADS,
-                device=os.getenv('INDUS_LIVE_DEVICE', 'cpu'))
+                device=device, freeCudaMiB=free)
 
 
 @lru_cache(maxsize=1)
@@ -114,6 +127,24 @@ def kokoro():
     return Kokoro(str(root/'kokoro-v1.0.onnx'), str(root/'voices-v1.0.bin'))
 
 
+@contextmanager
+def prompt_file(data):
+    # On Linux the kernel tears down an anonymous descriptor even after forced stop.
+    if hasattr(os, 'memfd_create') and Path('/proc/self/fd').exists():
+        with os.fdopen(os.memfd_create('prompt'), 'wb') as f:
+            f.write(data)
+            f.flush()
+            yield '/proc/self/fd/'+str(f.fileno())
+    else:
+        # Operators must point TMPDIR/TEMP at a private RAM disk on these platforms.
+        if not os.getenv('INDUS_LIVE_RAMDISK'):
+            raise RuntimeError('Private RAM disk required')
+        with tempfile.TemporaryDirectory(dir=os.environ['INDUS_LIVE_RAMDISK']) as folder:
+            path = Path(folder)/'prompt.wav'
+            path.write_bytes(data)
+            yield str(path)
+
+
 def synth(lang, text, voice):
     import numpy as np
     if lang != 'en':
@@ -132,10 +163,8 @@ def synth(lang, text, voice):
         model = nano()
         encrypted = (asset(voice)/'reference.enc').read_bytes()
         key = Path(os.environ['INDUS_LIVE_KEY_FILE']).read_bytes()
-        with tempfile.TemporaryDirectory() as folder:
-            ref = Path(folder)/'prompt.wav'
-            ref.write_bytes(vault(encrypted, key, False))
-            samples = model.generate(text, audio_prompt_path=str(ref)).detach().cpu().numpy()
+        with prompt_file(vault(encrypted, key, False)) as ref:
+            samples = model.generate(text, audio_prompt_path=ref).detach().cpu().numpy()
             rate = model.sr
     else:
         samples, rate = kokoro().create(text, voice=voice, speed=1.0, lang='en-us')

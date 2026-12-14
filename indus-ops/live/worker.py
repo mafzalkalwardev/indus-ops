@@ -22,6 +22,9 @@ def turn(job, emit):
                 emit(type='loaded', model=name, ms=elapsed())
         return
     if job.get('pcm'):
+        if 'asr' not in rt.manifest():
+            emit(type='unavailable', model='asr', language=lang)
+            return
         text, detected = rt.transcribe(base64.b64decode(job['pcm'], validate=True), lang)
         emit(type='asr', ms=elapsed(), language=detected)
         if not text or (job.get('wake') and not text.casefold().startswith(job['wake'].casefold()+' ')):
@@ -41,6 +44,9 @@ def turn(job, emit):
         emit(type='owner', text=text)
         if job.get('professional') or any(w in text.casefold() for w in ('incident','client','outage','emergency')):
             style = 'professional'
+        if 'llm' not in rt.manifest() and any(c != 'en' for c,_ in spans(text,lang)):
+            emit(type='unavailable', model='llm', language=lang)
+            return
         tokens = rt.reply(text, job['history'], agent, style)
         emit(type='mode', mode='gguf' if 'llm' in rt.manifest() else 'scripted')
         speakers = [(agent, tokens)]
@@ -61,7 +67,7 @@ def turn(job, emit):
             parts = list(spans(line, lang))
             for j,(code, phrase) in enumerate(parts):
                 required = code if code != 'en' else voice if voice in ('nicole-v2','afzal-v2') else 'kokoro'
-                if required not in rt.manifest():
+                if code not in ('en','ur','sd') or required not in rt.manifest():
                     emit(type='unavailable', language=code, model=required)
                     continue
                 before = time.perf_counter()

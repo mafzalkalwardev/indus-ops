@@ -32,7 +32,9 @@ def spans(text, language='auto'):
     groups = []
     for word in text.split():
         term = word.strip('.,،!?۔؟')
-        if AR.search(word):
+        if re.search(r'[^\x00-\x7f]', word) and any(c.isalpha() and not c.isascii() and not AR.search(c) for c in word):
+            lang = 'unsupported'
+        elif AR.search(word):
             lang = native
             if SD.search(word):
                 lang = 'sd'
@@ -41,7 +43,7 @@ def spans(text, language='auto'):
         elif term in TERMS[native] and (mixed or language in ('ur','sd')):
             lang = native
         elif re.search('[a-z]', word, re.I):
-            lang = 'ur' if roman else language if not mixed and language != 'auto' else 'en'
+            lang = 'ur-Latn' if roman else language if not mixed and language != 'auto' else 'en'
         else:
             lang = groups[-1][0] if groups else native if mixed else 'en'
         if groups and groups[-1][0] == lang:
@@ -49,7 +51,7 @@ def spans(text, language='auto'):
         else:
             groups.append([lang, word])
     for lang, part in groups:
-        for key, value in TERMS[lang].items():
+        for key, value in TERMS.get(lang, {}).items():
             part = re.sub(r'\b'+key+r'\b', value, part)
         yield lang, part
 
