@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createInterface } from 'node:readline';
+import { randomUUID } from 'node:crypto';
+import { missionReport } from './operations';
 import { fileURLToPath } from 'node:url';
 import express, { type Express, type RequestHandler } from 'express';
 import { AGENT_VOICES } from '@indus/bot-core';
@@ -38,6 +39,7 @@ function presentation(body: Record<string, any>, agent: string) {
 export class LiveQueue {
   private child?: ChildProcessWithoutNullStreams;
   private active?: Job;
+  private requestId = "";
   private pending: Job[] = [];
   private timer?: NodeJS.Timeout;
   constructor(private idleMs = 120_000) {}
@@ -92,23 +94,36 @@ export class LiveQueue {
       child.on('error', () => this.fail(child));
       child.stdin.on('error', () => this.fail(child));
       child.on('exit', () => this.fail(child));
-      createInterface({input:child.stdout}).on('line', line => {
-        if (this.child !== child || !this.active) return;
-        try {
-          const event = JSON.parse(line);
-          this.active.emit(event);
-          if (event.type === 'done') {
-            const completed = this.active;
-            this.active = undefined;
-            completed.finish();
-            this.run();
-          }
-        } catch { this.fail(child); }
+      let frame = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        if (this.child !== child) return;
+        frame += chunk;
+        while (true) {
+          const end = frame.indexOf('\n');
+          if ((end < 0 ? frame.length : end) > 4_000_000) return this.fail(child);
+          if (end < 0) return;
+          if (!this.active) return this.fail(child);
+          try {
+            const {requestId, ...event} = JSON.parse(frame.slice(0, end));
+            frame = frame.slice(end + 1);
+            if (requestId !== this.requestId || typeof event.type !== 'string') return this.fail(child);
+            const job = this.active;
+            job.emit(event);
+            if (this.child !== child) return;
+            if (event.type === 'done') {
+              this.active = undefined;
+              job.finish();
+              this.run();
+            }
+          } catch { return this.fail(child); }
+        }
       });
     }
     const child = this.child;
     this.timer = setTimeout(() => this.fail(child), 120_000).unref();
-    child.stdin.write(JSON.stringify(job.input)+'\n');
+    this.requestId = randomUUID();
+    child.stdin.write(JSON.stringify({...job.input, requestId:this.requestId})+'\n');
   }
 }
 
@@ -143,19 +158,14 @@ export function registerLive(app: Express, auth: RequestHandler, db: InstanceTyp
       const reports: Record<string,string> = {};
       if (participants.length) {
         if (!Number.isSafeInteger(body.mission) || body.mission < 1 || pcm || text || warm) return invalid();
-        // Same verification predicate as the operations API. No raw evidence spoken.
-        if (!db.prepare("SELECT 1 FROM workflows WHERE id=? AND status!='cancelled'").get(body.mission))
+        const mission = missionReport(db, body.mission);
+        if (!mission || mission.state === 'cancelled')
           return res.status(404).json({error:'Mission unavailable'});
-        const rows = db.prepare(`SELECT dispatches.bot_id AS agent, COUNT(*) AS total
-          FROM dispatches JOIN workflows ON workflows.id=dispatches.workflow_id
-          WHERE workflow_id=? AND workflows.status!='cancelled' AND dispatches.status='done'
-            AND length(trim(evidence))>0 GROUP BY dispatches.bot_id`).all(body.mission) as {agent:string;total:number}[];
         let count = 0;
-        for (const row of rows) {
-          if (participants.includes(row.agent) && voices.has(row.agent)) {
-            reports[row.agent] = 'Verified steps completed: '+row.total+'.';
-            count += row.total;
-          }
+        for (const agent of new Set<string>(participants)) {
+          const total = mission.steps.filter(step => step.agent === agent && step.verified).length;
+          if (total) reports[agent] = 'Verified steps completed: '+total+'.';
+          count += total;
         }
         reports.commander = 'Mission '+body.mission+'. Verified steps for selected specialists: '+count+'.';
       }

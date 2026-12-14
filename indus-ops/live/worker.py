@@ -86,11 +86,14 @@ def turn(job, emit):
 if __name__ == '__main__':
     output = sys.stdout
     def send(**event):
-        print(json.dumps(event), file=output, flush=True)
+        print(json.dumps(dict(event, requestId=request_id)), file=output, flush=True)
     with contextlib.redirect_stdout(sys.stderr):
         for line in sys.stdin:
+            request_id = None
             try:
-                turn(json.loads(line), send)
+                job = json.loads(line)
+                request_id = job.pop('requestId')
+                turn(job, send)
             except Exception as error:
                 send(type='error', reason=type(error).__name__)
             send(type='done')
