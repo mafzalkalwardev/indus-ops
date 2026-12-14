@@ -132,3 +132,51 @@ it('times out a stuck reader and does not classify it as verified',async()=>{
     expect(engine.workforce().find(a=>a.agent==='crm')?.failures).toBe(1);
   } finally {vi.useRealTimers();}
 });
+
+it('consumes durable accepted events once and keeps the cursor behind the stop gate',async()=>{
+  const {subscribe}=await import('../src/assessment-events');
+  const {engine,db}=setup(new Map([['agency:project-blockers',async()=>sample(0)]]));
+  const consume=subscribe(db,engine,'agency');
+  const insert=db.prepare("INSERT INTO events VALUES(?, 'sites.down','monitor','{}',?,'','2026-01-01')");
+  insert.run('a','dry-run');
+  insert.run('b','accepted');
+  setOpsFlag(db,'emergency','1');
+  consume();
+  expect(engine.history()).toHaveLength(0);
+  setOpsFlag(db,'emergency','0');
+  consume();
+  subscribe(db,engine,'agency')();
+  await engine.run();
+  expect(engine.history()).toHaveLength(1);
+  expect(engine.history()[0]).toMatchObject({intent:'sites.down',state:'reported'});
+});
+
+it('authenticates summary scope and signature, omitting raw measurements',async()=>{
+  const {signedSummary,verifySummary}=await import('../src/assessment-summary');
+  const {engine}=setup(new Map([['agency:clients',async()=>sample(42)]]));
+  const id=engine.create('signed',['agency'],3,'test',['clients']);
+  await engine.run();
+  const key=Buffer.alloc(32,1);
+  const envelope=signedSummary(engine,key,id,'agency')!;
+  expect(verifySummary(envelope,key,id,'agency')).toBe(true);
+  expect(verifySummary(envelope,key,id,'personal')).toBe(false);
+  expect(signedSummary(engine,key,id,'personal')).toBeNull();
+  envelope.payload.agents[0].sqlite++;
+  expect(verifySummary(envelope,key,id,'agency')).toBe(false);
+});
+
+it('deduplicates weekly and daily work by workspace local date',async()=>{
+  const {scheduleTick}=await import('../src/assessment-routes');
+  const {db,engine}=setup(new Map());
+  db.exec("CREATE TABLE daily_preferences(workspace, template, preferences); CREATE TABLE assessment_schedules(workspace,template)");
+  db.exec("INSERT INTO assessment_schedules VALUES ('agency','weekly'),('agency','evening')");
+  db.prepare('INSERT INTO daily_preferences VALUES (?,?,?)').run('agency','evening',JSON.stringify({
+    permission:'preview',time:'00:30',timeZone:'Asia/Karachi',priority:4,notifyAfterFailures:2,
+  }));
+  const now=new Date('2026-12-12T19:30:00Z');
+  scheduleTick(db,engine,now);
+  scheduleTick(db,engine,now);
+  expect(engine.history()).toHaveLength(2);
+  scheduleTick(db,engine,new Date('2026-12-13T19:30:00Z'));
+  expect(engine.history()).toHaveLength(3);
+});

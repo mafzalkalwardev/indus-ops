@@ -109,6 +109,7 @@ export class Assessments {
           if (!selected || selected.includes(spec.name)) this.enqueue(id, workspace, spec, null, !planned || planned.includes(spec.name));
         }
       }
+      if (Object.hasOwn(subscriptions,intent)) this.event(id,scopes[0],null,intent,0);
       writeAudit(this.db, 'commander', 'assessment-created', id, intent);
       this.finish(id);
       return id;
@@ -255,11 +256,22 @@ export class Assessments {
       coverage: row.state !== 'reported' ? row.state : !observed.length ? 'unavailable' : missing.length ? 'partial' : 'complete',
     };
     const events = this.db.prepare('SELECT id, mission AS correlationId, workspace, task, kind, at, generation FROM assessment_events WHERE mission=? ORDER BY id').all(id);
-    return { ...row, objective: row.intent === 'assess' ? objective : row.intent, summary, plan, missing, tasks, events };
+    const executive = [
+      'Assessment ' + summary.coverage + '. ' + observed.length + ' of ' + tasks.length +
+        ' checks returned evidence (' + summary.synthetic + ' synthetic).',
+      ...plan.map(p => p.workspace + ': ' + p.action + ' (' + p.count + ', ' + p.source + ', evidence ' + p.evidence + ').'),
+      missing.length + ' unavailable or exhausted. No business outcomes confirmed.',
+    ].join(' ');
+    return { ...row, executive, objective: row.intent === 'assess' ? objective : row.intent, summary, plan, missing, tasks, events };
   }
 
   history() {
     return this.db.prepare('SELECT id,intent,priority,state,created,finished FROM assessments ORDER BY rowid DESC LIMIT 50').all();
+  }
+
+  deadLetters() {
+    return this.db.prepare(`SELECT id,mission AS correlationId,workspace,agent,tool,attempts,generation
+      FROM assessment_tasks WHERE status='dead' ORDER BY id DESC LIMIT 100`).all();
   }
 
   workforce() {

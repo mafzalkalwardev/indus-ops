@@ -1,5 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import type Database from 'better-sqlite3';
+import { subscribe } from './assessment-events';
 import { Assessments, objective, subscriptions } from './assessments';
 import { signedSummary } from './assessment-summary';
 import { commanderPlan, configuredReaders } from './readers';
@@ -34,6 +35,7 @@ export function registerAssessments(app: Express, db: Sqlite, user: RequestHandl
   const engine = new Assessments(db, configuredReaders(db, env));
   db.exec('CREATE TABLE IF NOT EXISTS assessment_schedules(workspace TEXT,template TEXT,PRIMARY KEY(workspace,template))');
   const lab = env.INDUS_PHASE2_LAB === '1' && env.NODE_ENV !== 'production' && env.INDUS_HOLD_JOBS !== '1';
+  const consume = lab && env.INDUS_EVENT_WORKSPACE ? subscribe(db, engine, env.INDUS_EVENT_WORKSPACE) : undefined;
   const run = () => void engine.run().catch(() => console.error('Assessment worker failed. Pending leases will retry.'));
   const scoped = (workspace:string) => WORKSPACES.some(w => w.id === workspace);
   app.use('/api/v2', user, (_req, res, next) => { res.set('Cache-Control','no-store'); next(); });
@@ -68,6 +70,7 @@ export function registerAssessments(app: Express, db: Sqlite, user: RequestHandl
     res.sendStatus(202);
     run();
   });
+  app.get('/api/v2/dead-letters', (_req,res) => res.json({tasks:engine.deadLetters()}));
   app.get('/api/v2/workforce', (_req,res) => res.json({agents:engine.workforce(), proposals:engine.proposals(), subscriptions}));
   app.get('/api/v2/workspaces/:workspace/tools', (req,res) => {
     if (!scoped(req.params.workspace)) return res.sendStatus(404);
@@ -97,7 +100,12 @@ export function registerAssessments(app: Express, db: Sqlite, user: RequestHandl
   });
   setInterval(() => {
     if (lab) {
-      try { scheduleTick(db,engine,new Date()); } catch { /* Stop or capacity gate. */ }
+      try {
+        consume?.();
+        scheduleTick(db,engine,new Date());
+      } catch (error) {
+        if (!(error instanceof Error && error.message === 'Paused or capacity reached')) console.error('Assessment tick failed');
+      }
     }
     run();
   }, 5000).unref();
