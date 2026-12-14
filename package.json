@@ -33,7 +33,8 @@
     "tsx": "^4.19.3"
   },
   "devDependencies": {
-    "playwright-core": "^1.49.0"
+    "playwright-core": "^1.49.0",
+    "vitest": "^5.1.2"
   },
   "description": "Self-hosted operations fleet for INDUS Web Agency. One hub, a local model, and a bot per job, with approval before anything public.",
   "license": "MIT",

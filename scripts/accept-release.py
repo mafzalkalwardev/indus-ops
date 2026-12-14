@@ -29,6 +29,7 @@ PRODUCTION_GATES = {
     'later_orders': 'Verify the exact Fleet conversations and real voice/LLM handoffs.',
     'fleet_conversations': 'Verify durable coordination, speech consent and emergency interruption.',
     'native_arm64': 'Verify native Ubuntu ARM64, all systemd units, service identities, disk and RAM.',
+    'privileged_placement': 'Run the ownership and mount checks on an authorized disposable host with sudo.',
     'real_models': 'Run approved ASR, TTS and LLM benchmarks with an asset and license manifest.',
     'production_data_copy': 'Rehearse migrations and rollback with a private database copy and matching keys.',
     'offsite_restore': 'Verify a fresh owner-controlled offsite backup and isolated restore.',
@@ -55,7 +56,7 @@ def main():
            ('PATH', 'HOME', 'LANG', 'LC_ALL', 'CHROMIUM', 'npm_config_cache',
             'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
            if name in os.environ}
-    env.update(INDUS_HOLD_JOBS='1', PYTHONDONTWRITEBYTECODE='1')
+    env.update(CI='1', NO_COLOR='1', INDUS_HOLD_JOBS='1', PYTHONDONTWRITEBYTECODE='1')
 
     def git(*argv):
         return subprocess.check_output(['git', *argv], env=env, text=True).strip()
@@ -90,12 +91,13 @@ def main():
         partial.write_text(json.dumps(report, indent=2) + '\n')
         partial.replace(output / 'report.json')
 
-    def step(name, argv, cwd=root, destination=None):
+    def step(name, argv, cwd=root, destination=None, seconds=120):
         print(name, flush=True)
         started = time.monotonic()
         log = output / f'{name}.log'
         with log.open('wb') as stream:
-            status = subprocess.run(argv, cwd=cwd, env=env, stdout=destination or stream,
+            status = subprocess.run(['timeout', '--kill-after=20s', f'{seconds}s', *argv],
+                                    cwd=cwd, env=env, stdout=destination or stream,
                                     stderr=stream, check=False).returncode
         report['steps'][name] = {'exit_code': status, 'log': log.name,
                                  'seconds': round(time.monotonic() - started, 2)}
@@ -112,6 +114,10 @@ def main():
         for name, sha in INPUTS.items():
             subprocess.run(['git', 'merge-base', '--is-ancestor', sha, args.sha], env=env, check=True)
         report['verified_ancestors'] = INPUTS
+        if not step('source-whitespace', ['git', 'diff', '--check', INPUTS['Finalization Order 001'], args.sha]):
+            raise RuntimeError('Changed source contains whitespace errors.')
+        if not step('shell-syntax', ['bash', '-c', 'for script in scripts/*.sh deploy/*.sh; do bash -n "$script" || exit; done']):
+            raise RuntimeError('Shell syntax check failed.')
         artifact = output / 'indus-source.tar.gz'
         with artifact.open('wb') as stream:
             if not step('source-archive', ['git', 'archive', '--format=tar.gz', args.sha], destination=stream):
@@ -128,12 +134,13 @@ def main():
                 raise RuntimeError('Archive checksum verification failed.')
             lockdir = Path(temporary) / 'audit'
             lockdir.mkdir()
-            for name in ('package.json', 'package-lock.json'):
-                shutil.copyfile(root / name, lockdir / name)
+            if not step('extract-audit-tree', ['tar', '-xzf', str(artifact), '-C', str(lockdir)]):
+                raise RuntimeError('Audit tree extraction failed.')
             # Keep development advisories visible without conflating them with shipped dependencies.
-            dev_audit_ok = step('dependency-audit-all', ['npm', 'audit', '--package-lock-only', '--json'], cwd=lockdir)
-            audit_ok = step('dependency-audit-runtime', ['npm', 'audit', '--package-lock-only', '--omit=dev', '--json'], cwd=lockdir)
-        suite_ok = step('isolated-suite', ['bash', 'scripts/check-final.sh'])
+            audit = ['npm', 'audit', '--workspaces', '--include-workspace-root', '--package-lock-only', '--json']
+            dev_audit_ok = step('dependency-audit-all', audit, cwd=lockdir)
+            audit_ok = step('dependency-audit-runtime', [*audit, '--omit=dev'], cwd=lockdir)
+        suite_ok = step('isolated-suite', ['bash', 'scripts/check-final.sh'], seconds=900)
         isolated_ok = dev_audit_ok and audit_ok and suite_ok
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         report['error'] = str(error)
