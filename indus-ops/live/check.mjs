@@ -133,6 +133,14 @@ try {
     return events;
   });
   assert.equal(metrics.filter(e=>e.type==='scheduled').length,12);
+  await page.goto(base+'/#board');
+  await page.waitForFunction(()=>document.querySelector('#speechMission')?.checkVisibility());
+  await page.fill('#speechMission','1');
+  await page.click('#loadSpeech');
+  await page.locator('#pendingSpeech input[value=monitor]').check();
+  await page.click('#allowSpeech');
+  await page.waitForFunction(()=>document.querySelector('#speechStatus')?.textContent.includes('text-only'));
+  assert.match(await page.textContent('#speechTranscript'),/Verified steps completed: 1/);
   console.log('Synthetic capture, HTTP auth, meeting evidence, typed session and 12 WAV cancellation cycles passed',
     {maxStopDispatchMs:Math.max(...metrics.map(e=>e.dispatchMs||0))});
 } finally {

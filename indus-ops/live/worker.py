@@ -85,7 +85,8 @@ def turn(job, emit, exchange=None):
         speakers = [(agent, tokens)]
 
     def measured(tokens, generated):
-        first = True
+        first = generated
+        inference_start = time.perf_counter()
         remaining = 2200
         def read():
             try:
@@ -94,7 +95,7 @@ def turn(job, emit, exchange=None):
                 emit(type='unavailable', model='llm', language=lang)
         for token in read() if generated else tokens:
             if first and token:
-                emit(type='firstToken', ms=elapsed())
+                emit(type='firstToken', ms=elapsed(), llmMs=(time.perf_counter()-inference_start)*1000)
                 first = False
             yield token[:remaining]
             remaining -= len(token)

@@ -760,8 +760,8 @@ function boardroom() {
     '<meter id="speechLevel" aria-label="Audio level" max="0.25" value="0"></meter><div id="speechTranscript"></div>';
   notice.closest("article").after(fleetPanel);
   let selectedMission;
-  optional("/api/voice/live/status").then(async status => {
-    if (!status || !fleetPanel.isConnected) return;
+  optional("/api/voice").then(async voice => {
+    if (!voice?.live || !fleetPanel.isConnected) return;
     const { LiveSession } = await import("/api/voice/live/client.mjs");
     if (!fleetPanel.isConnected) return;
     const state = el("speechStatus"), level = el("speechLevel");

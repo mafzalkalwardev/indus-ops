@@ -48,6 +48,7 @@ class Lab(unittest.TestCase):
         self.assertEqual(list(spans('aap kaise hain'))[0][0],'ur-Latn')
         self.assertEqual([c for c,_ in spans('Ready ہے سنڌي')],['en','ur','sd'])
         self.assertEqual(list(spans('جی','sd'))[0][0],'sd')
+        self.assertEqual(list(spans('English only','ur')),[('unsupported','English only')])
         self.assertEqual(list(spans('नमस्ते'))[0][0],'unsupported')
 
     def test_missing_model_is_text_only(self):

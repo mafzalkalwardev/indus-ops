@@ -43,7 +43,12 @@ def spans(text, language='auto'):
         elif term in TERMS[native] and (mixed or language in ('ur','sd')):
             lang = native
         elif re.search('[a-z]', word, re.I):
-            lang = 'ur-Latn' if roman else language if not mixed and language != 'auto' else 'en'
+            if roman:
+                lang = 'ur-Latn'
+            elif not mixed and language in ('ur','sd'):
+                lang = 'unsupported'
+            else:
+                lang = 'en'
         else:
             lang = groups[-1][0] if groups else native if mixed else 'en'
         if groups and groups[-1][0] == lang:
