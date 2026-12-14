@@ -66,6 +66,12 @@ try {
   headers["x-csrf-token"] = session.csrf;
   const call = async (action, fields = {}) =>
     (await post(api, { workspace: "personal", action, ...fields })).result;
+  const change = await post("/api/v1/workspaces/agency/personality/support/proposals",
+    {settings:{humour:60}});
+  await call("review", {workspace:"agency", id:change.id, approve:true});
+  const personality = workspace => call("personality", {workspace, agent:"support"});
+  assert.equal((await personality("agency")).settings.humour, 60);
+  assert.equal((await personality("personal")).settings.humour, 90);
   await post("/api/owner/survey", { ownerApproved: true }, 410);
   await post(api, { workspace: "personal", action: "restore" }, 400);
   const agent = "commander",

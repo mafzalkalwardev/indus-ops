@@ -9,7 +9,8 @@ import { openIntelligence, registry } from '@indus/engine';
 // by the engine, the key never leaves the hub, and models, bots and request
 // bodies cannot pick an agent's audience or grant themselves access.
 
-export const WORKSPACES = ['personal', 'agency', 'carrier-directory', 'transports'] as const;
+import { WORKSPACES as scopes } from './owner';
+export const WORKSPACES = scopes.map(scope => scope.id);
 export const SURVEY_CONSENT = 'independent-and-approved';
 
 type Deps = {
