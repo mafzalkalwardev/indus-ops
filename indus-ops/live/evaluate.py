@@ -69,6 +69,7 @@ def sample():
 
 def evaluate(path, full=False):
     corpus = json.loads(path.read_text('utf8'))
+    generated_ms = synth_ms = 0
     groups = {}
     stages = {}
     history = []
@@ -101,9 +102,11 @@ def evaluate(path, full=False):
             if 'ms' in e:
                 times.setdefault(e['type']+'Ms',e['ms'])
             if e['type']=='audio':
+                generated_ms += e['durationMs']
+                synth_ms += e['synthMs']
                 stages.setdefault('chunkRTF',[]).append(e['rtf'])
         for name,value in times.items():
-            stages.setdefault(name,[]).append(value)
+            stages.setdefault(('warm.' if i else 'cold.')+name,[]).append(value)
         key = item['language']+'/'+item['category']
         group = groups.setdefault(key,[0]*4)
         groups[key] = [x+y for x,y in zip(group,scores(item['transcript'],hyp))]
@@ -111,7 +114,7 @@ def evaluate(path, full=False):
                               missing=sum(e['type']=='unavailable' for e in events))))
     if not groups:
         raise ValueError('No clips')
-    print(json.dumps(dict(metrics={k:stats(v) for k,v in stages.items()},
+    print(json.dumps(dict(sustainedRTF=synth_ms/generated_ms if generated_ms else None,metrics={k:stats(v) for k,v in stages.items()},
                           accuracy={k:dict(wer=a/b,cer=c/d,words=b,characters=d)
                                     for k,(a,b,c,d) in groups.items()})))
 
@@ -149,8 +152,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.mode=='probe':
         print(json.dumps(dict(hardware=rt.hardware(),models=list(rt.manifest()),resources=sample())))
-        for key in rt.manifest():
-            rt.asset(key)
+        for key,spec in rt.manifest().items():
+            root = rt.asset(key)
+            print(json.dumps(dict(model=key,revision=spec['revision'],license=spec.get('license','unknown'),
+                                  bytes=sum((root/name).stat().st_size for name in spec['files']))))
     elif args.mode=='audition':
         audition(args.path.resolve())
     else:

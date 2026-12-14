@@ -53,6 +53,12 @@ try {
   const headers = {'x-csrf-token':(await setup.json()).csrf};
   assert.equal((await api.post(url,{data:{text:'hi'}})).status(),403);
   assert.equal((await api.post(url,{headers,data:{text:'hi',agent:'unknown'}})).status(),400);
+  const expression = {schema:'indus.expression.v1',tone:'playful',intensity:90,breathing:80,voiceId:'af_nicole'};
+  const hint = {agent:'support',text:'Hello',expression};
+  const answer = await api.post(url,{headers,data:hint});
+  assert.match(await answer.text(),/"style":"humour"/);
+  assert.equal((await api.post(url,{headers,data:{...hint,agent:'commander'}})).status(),400);
+  assert.equal((await api.post(url,{headers,data:{pcm:'QQ=='}})).status(),400);
   const db = new Database(join(tmp,'hub.sqlite'));
   db.exec(`INSERT INTO workflows(id,event_id,name,event_name,status,created_at,updated_at)
     VALUES(1,'a','lab','lab','done','today','today');
@@ -77,6 +83,17 @@ try {
   assert.equal(await page.textContent('#mic'),'Microphone on');
   await page.click('#mute');
   assert.equal(await page.textContent('#mic'),'Microphone off');
+  const timings = [];
+  for(let i=0;i<20;i++) {
+    const start = performance.now();
+    const response = await api.post(url,{headers,data:{text:'A short test.'}});
+    const events = (await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+    assert.equal(events.at(-1).type,'done');
+    assert(events.some(e=>e.type==='unavailable'));
+    timings.push(performance.now()-start);
+  }
+  timings.sort((a,b)=>a-b);
+  console.log('20 warm scripted HTTP turns (ms)', {p50:timings[9],p95:timings[18]});
   const metrics = await page.evaluate(async () => {
     const {LiveSession} = await import('./client.mjs');
     const events = [];

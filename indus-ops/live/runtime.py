@@ -73,10 +73,15 @@ def vault(data, key, seal):
 @lru_cache(maxsize=1)
 def recognizer():
     path = asset('asr')
+    if not {'en','ur','sd'}.issubset(manifest()['asr'].get('languages',[])):
+        raise ValueError('Multilingual ASR required')
     from faster_whisper import WhisperModel
     gpu = hardware()['device'] == 'cuda'
-    return WhisperModel(str(path), device='cuda' if gpu else 'cpu', cpu_threads=THREADS,
+    model = WhisperModel(str(path), device='cuda' if gpu else 'cpu', cpu_threads=THREADS,
                         compute_type='int8_float16' if gpu else 'int8', local_files_only=True)
+    if not model.model.is_multilingual:
+        raise ValueError('English-only model')
+    return model
 
 
 def transcribe(pcm, lang):

@@ -15,6 +15,25 @@ type Job = {
   finish: () => void;
 };
 
+const tones = new Map([
+  ['calm, immediate next step first','calm'], ['supportive, clarify gently','caring'],
+  ['professional','professional'], ['playful','humour'], ['warm and upbeat','excited'],
+  ['conversational','calm'],
+]);
+
+// Pass only presentation hints from #26. No context, survey or memory enters Python.
+function presentation(body: Record<string, any>, agent: string) {
+  const hint = body.expression;
+  if (!hint) return {};
+  if (hint.schema !== 'indus.expression.v1' || hint.voiceId !== voices.get(agent) ||
+      !tones.has(hint.tone) || ![hint.intensity,hint.breathing].every(
+        n => Number.isFinite(n) && n >= 0 && n <= 100)) return null;
+  return {
+    style:hint.intensity === 0 ? 'professional' : tones.get(hint.tone),
+    breathEvery:hint.breathing >= 60 ? 2 : hint.breathing > 0 ? 4 : 0,
+  };
+}
+
 // Single-flight process. A cancelled inference must never write to its successor.
 export class LiveQueue {
   private child?: ChildProcessWithoutNullStreams;
@@ -64,7 +83,11 @@ export class LiveQueue {
     this.active = job;
     if (!this.child) {
       const child = this.child = spawn(process.env.INDUS_LIVE_PYTHON || 'python3',
-        ['-B', live+'worker.py'], { windowsHide:true });
+        ['-B', live+'worker.py'], {
+          windowsHide:true,
+          env:Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+            /^(PATH|HOME|USERPROFILE|SYSTEMROOT|TEMP|TMP|LANG|LD_LIBRARY_PATH|CUDA_VISIBLE_DEVICES|INDUS_LIVE_[A-Z_]+)$/i.test(key))),
+        });
       child.stderr.resume(); // models can log sensitive transcripts
       child.on('error', () => this.fail(child));
       child.stdin.on('error', () => this.fail(child));
@@ -114,10 +137,15 @@ export function registerLive(app: Express, auth: RequestHandler, db: InstanceTyp
           (!warm && !participants.length && !text.trim() && !pcm) ||
           ![notes.actions || [],notes.decisions || []].every(a => Array.isArray(a) && a.length <= 8 &&
             a.every(v => typeof v === 'string' && v.length <= 200))) return invalid();
+      const hints = presentation(body,agent);
+      if (!hints || (pcm && (!/^[A-Za-z0-9+/]+={0,2}$/.test(pcm) ||
+          pcm.length%4 || Buffer.from(pcm,'base64').length%2 || text))) return invalid();
       const reports: Record<string,string> = {};
       if (participants.length) {
         if (!Number.isSafeInteger(body.mission) || body.mission < 1 || pcm || text || warm) return invalid();
         // Same verification predicate as the operations API. No raw evidence spoken.
+        if (!db.prepare("SELECT 1 FROM workflows WHERE id=? AND status!='cancelled'").get(body.mission))
+          return res.status(404).json({error:'Mission unavailable'});
         const rows = db.prepare(`SELECT dispatches.bot_id AS agent, COUNT(*) AS total
           FROM dispatches JOIN workflows ON workflows.id=dispatches.workflow_id
           WHERE workflow_id=? AND workflows.status!='cancelled' AND dispatches.status='done'
@@ -132,7 +160,7 @@ export function registerLive(app: Express, auth: RequestHandler, db: InstanceTyp
         reports.commander = 'Mission '+body.mission+'. Verified steps for selected specialists: '+count+'.';
       }
       if (res.destroyed) return;
-      const input = {agent,language,participants,style,breathEvery,wake,text,pcm,warm,reports,
+      const input = {agent,language,participants,style,breathEvery,wake,text,pcm,warm,reports,...hints,
         history:history.map(({role,content}:{role:string; content:string}) => ({role,content})),
         professional:body.professional === true, voices:Object.fromEntries(voices),
         notes:{actions:notes.actions || [],decisions:notes.decisions || []}};

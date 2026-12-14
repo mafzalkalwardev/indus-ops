@@ -1,6 +1,8 @@
 import hashlib
 import io
 import json
+from contextlib import redirect_stdout
+from evaluate import evaluate
 import os
 from pathlib import Path
 import tempfile
@@ -85,6 +87,25 @@ class Lab(unittest.TestCase):
         self.assertEqual(scores('a b','a c'),[1,2,1,2])
         self.assertEqual(scores('سنڌي',''),[1,1,4,4])
         self.assertEqual(stats([2,1,3,5,4]),{'p50':3,'p95':5})
+
+    def test_corpus(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'clip.wav').write_bytes(test_audio())
+            row = dict(wav='clip.wav',approved=True,language='ur',category='short',transcript='آج')
+            corpus = root/'clips.json'
+            corpus.write_text(json.dumps([row,row]))
+            capture = io.StringIO()
+            with patch.object(rt,'transcribe',return_value=('آج','ur')),redirect_stdout(capture):
+                evaluate(corpus)
+            self.assertNotIn('آج',capture.getvalue())
+            report = json.loads(capture.getvalue().splitlines()[-1])
+            self.assertIn('warm.asrMs',report['metrics'])
+            self.assertEqual(report['accuracy']['ur/short']['words'],2)
+            self.assertIsNone(report['sustainedRTF'])
+            corpus.write_text(json.dumps([{**row,'approved':False}]))
+            with self.assertRaises(ValueError):
+                evaluate(corpus)
 
     def test_archive(self):
         key = os.urandom(32)
