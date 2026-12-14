@@ -11,7 +11,9 @@ import path from 'node:path';
 
 it('authenticates loopback projections, excludes quotes and binds the database to one workspace', async () => {
   const db = new Database(':memory:');
-  db.exec("CREATE TABLE docs(kind,status); INSERT INTO docs VALUES ('invoice','paid'),('quote','unpaid'),('invoice','unpaid')");
+  db.exec(
+    "CREATE TABLE docs(kind,status); INSERT INTO docs VALUES ('invoice','paid'),('quote','unpaid'),('invoice','unpaid')",
+  );
   const app = express();
   app.use(express.json());
   const key = 'synthetic'.repeat(5);
@@ -21,18 +23,26 @@ it('authenticates loopback projections, excludes quotes and binds the database t
   try {
     const address = server.address() as { port: number };
     const url = 'http://127.0.0.1:' + address.port;
-    const tool = assessmentTools.find(t => t.name === 'open-invoices')!;
+    const tool = assessmentTools.find((t) => t.name === 'open-invoices')!;
     const read = (scope: string, secret = key) => specialistReader(url, secret, scope, tool)(AbortSignal.timeout(2000));
     expect(await read('agency')).toMatchObject({ value: 1, source: 'sqlite' });
-    const nonce = 'a'.repeat(32), at = Date.now();
-    const mac = assessmentMac(key,'request','agency','invoice',tool.name,at,nonce);
-    const repeat = () => fetch(url + '/api/internal/assessment', {method:'POST',
-      headers:{'content-type':'application/json'},body:JSON.stringify({name:tool.name,at,nonce,mac})});
+    const nonce = 'a'.repeat(32),
+      at = Date.now();
+    const mac = assessmentMac(key, 'request', 'agency', 'invoice', tool.name, at, nonce);
+    const repeat = () =>
+      fetch(url + '/api/internal/assessment', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: tool.name, at, nonce, mac }),
+      });
     expect((await repeat()).status).toBe(200);
     expect((await repeat()).status).toBe(409);
     await expect(read('transports')).rejects.toThrow();
     await expect(read('agency', 'x'.repeat(40))).rejects.toThrow();
-  } finally { server.close(); db.close(); }
+  } finally {
+    server.close();
+    db.close();
+  }
 });
 
 it('rejects mismatched, stale and linked evidence', async () => {
@@ -52,15 +62,44 @@ it('rejects mismatched, stale and linked evidence', async () => {
       writeFileSync(src, JSON.stringify({ ...sample, ...bad }));
       await expect(read()).rejects.toThrow();
     }
-  } finally { db.close(); rmSync(dir, {recursive:true, force:true}); }
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it('covers positive clock skew, refuses expired messages and bounds nonce retention', () => {
   const db = new Database(':memory:');
   const nonce = '0'.repeat(32);
-  expect(consumeAssessmentNonce(db,nonce,30000,0)).toBe(true);
-  expect(consumeAssessmentNonce(db,nonce,30000,60000)).toBe(false);
-  expect(consumeAssessmentNonce(db,nonce,30000,60001)).toBe(false);
-  expect(consumeAssessmentNonce(db,'1'.repeat(32),60001,60001)).toBe(true);
+  expect(consumeAssessmentNonce(db, nonce, 30000, 0)).toBe(true);
+  expect(consumeAssessmentNonce(db, nonce, 30000, 60000)).toBe(false);
+  expect(consumeAssessmentNonce(db, nonce, 30000, 60001)).toBe(false);
+  expect(consumeAssessmentNonce(db, '1'.repeat(32), 60001, 60001)).toBe(true);
   expect(db.prepare('SELECT count(*) FROM assessment_nonces').pluck().get()).toBe(1);
+});
+
+it('binds opt-in GitHub and MailForge reads to fixed scopes, paths and GET only', async () => {
+  const { businessReaders } = await import('../src/business-readers');
+  const env = {
+    INDUS_AGENCY_GITHUB_REPO: 'example/demo',
+    INDUS_AGENCY_MAILFORGE_ORIGIN: 'http://127.0.0.1:5000',
+    INDUS_AGENCY_MAILFORGE_READ_TOKEN: 'synthetic',
+  };
+  expect(businessReaders(env).size).toBe(0);
+  const readers = businessReaders({ ...env, INDUS_ALLOW_BUSINESS_READS: '1' }, async (url, init) => {
+    expect(init?.method).toBe('GET');
+    expect(init?.redirect).toBe('error');
+    if (url === 'https://api.github.com/repos/example/demo') {
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      return Response.json({ full_name: 'example/demo', open_issues_count: 3 });
+    }
+    expect(url).toBe('http://127.0.0.1:5000/api/history/bulk-jobs');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer synthetic');
+    return Response.json({ jobs: [{ _id: 'synthetic' }] });
+  });
+  const signal = AbortSignal.timeout(2000);
+  expect(await readers.get('agency:github-open')!(signal)).toMatchObject({ value: 3 });
+  expect(await readers.get('agency:mailforge')!(signal)).toMatchObject({ value: 1 });
+  expect(readers.has('personal:mailforge')).toBe(false);
+  await expect(readers.get('agency:mailforge')!(signal)).rejects.toThrow('rate limited');
 });
