@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { once } from 'node:events';
 import Database from 'better-sqlite3';
 import express from 'express';
-import { assessmentTools } from '@indus/bot-core';
+import { assessmentTools, assessmentMac, consumeAssessmentNonce } from '@indus/bot-core';
 import { serveAssessment } from '../../indus-bot-core/src/assessment';
 import { configuredReaders, specialistReader } from '../src/readers';
 import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
@@ -24,6 +24,12 @@ it('authenticates loopback projections, excludes quotes and binds the database t
     const tool = assessmentTools.find(t => t.name === 'open-invoices')!;
     const read = (scope: string, secret = key) => specialistReader(url, secret, scope, tool)(AbortSignal.timeout(2000));
     expect(await read('agency')).toMatchObject({ value: 1, source: 'sqlite' });
+    const nonce = 'a'.repeat(32), at = Date.now();
+    const mac = assessmentMac(key,'request','agency','invoice',tool.name,at,nonce);
+    const repeat = () => fetch(url + '/api/internal/assessment', {method:'POST',
+      headers:{'content-type':'application/json'},body:JSON.stringify({name:tool.name,at,nonce,mac})});
+    expect((await repeat()).status).toBe(200);
+    expect((await repeat()).status).toBe(409);
     await expect(read('transports')).rejects.toThrow();
     await expect(read('agency', 'x'.repeat(40))).rejects.toThrow();
   } finally { server.close(); db.close(); }
@@ -47,4 +53,14 @@ it('rejects mismatched, stale and linked evidence', async () => {
       await expect(read()).rejects.toThrow();
     }
   } finally { db.close(); rmSync(dir, {recursive:true, force:true}); }
+});
+
+it('covers positive clock skew, refuses expired messages and bounds nonce retention', () => {
+  const db = new Database(':memory:');
+  const nonce = '0'.repeat(32);
+  expect(consumeAssessmentNonce(db,nonce,30000,0)).toBe(true);
+  expect(consumeAssessmentNonce(db,nonce,30000,60000)).toBe(false);
+  expect(consumeAssessmentNonce(db,nonce,30000,60001)).toBe(false);
+  expect(consumeAssessmentNonce(db,'1'.repeat(32),60001,60001)).toBe(true);
+  expect(db.prepare('SELECT count(*) FROM assessment_nonces').pluck().get()).toBe(1);
 });

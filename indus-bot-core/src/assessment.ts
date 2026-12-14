@@ -60,6 +60,19 @@ export function assessmentMac(key: string, ...fields: unknown[]) {
   return createHmac('sha256', key).update(JSON.stringify(fields)).digest('hex');
 }
 
+// Store only random nonce IDs, never credentials. A future-dated request can
+// remain valid for up to 60s after first receipt under the 30s clock tolerance.
+export function consumeAssessmentNonce(db: Sqlite, nonce: string, at: number, now = Date.now()) {
+  if (typeof nonce !== 'string' || !/^[a-f0-9]{32}$/.test(nonce) ||
+      !Number.isSafeInteger(at) || Math.abs(now - at) > 30000) return false;
+  return db.transaction(() => {
+    db.exec('CREATE TABLE IF NOT EXISTS assessment_nonces(nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL)');
+    db.prepare('DELETE FROM assessment_nonces WHERE expires < ?').run(now);
+    if (Number(db.prepare('SELECT count(*) FROM assessment_nonces').pluck().get()) >= 1024) return false;
+    return db.prepare('INSERT OR IGNORE INTO assessment_nonces VALUES(?,?)').run(nonce, Math.max(now,at)+30000).changes === 1;
+  }).immediate();
+}
+
 // Bind the entire bot database to exactly one workspace in trusted host configuration.
 export function serveAssessment(app: Express, db: Sqlite, agent: string, env: NodeJS.ProcessEnv) {
   const key = env.INDUS_ASSESSMENT_KEY;
@@ -73,6 +86,7 @@ export function serveAssessment(app: Express, db: Sqlite, agent: string, env: No
         !safeEqual(mac, assessmentMac(key, 'request', workspace, agent, name, at, nonce))) {
       return res.sendStatus(403);
     }
+    if (!consumeAssessmentNonce(db,nonce,at)) return res.sendStatus(409);
     try {
       const value = db.prepare(spec.query).pluck().get();
       const reading = { value, observed: Date.now(), source: env.INDUS_SYNTHETIC_DATA === '1' ? 'synthetic' : 'sqlite' };

@@ -440,9 +440,9 @@ export function createBotService(opts: BotOptions) {
     const queued = db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'`).get() as { n: number };
     res.json({ ok: true, service: opts.id, version: opts.version || '1.0.0', queue: queued.n });
   });
+  serveAssessment(app, db, opts.id, env);
   opts.publicRoutes?.(app, deps);
 
-  serveAssessment(app, db, opts.id, env);
   const internal = express.Router();
   internal.use((req, res, next) => {
     if (!safeEqual(bearer(req.get('authorization')), fleetToken)) {

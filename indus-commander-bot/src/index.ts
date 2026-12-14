@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { assessmentMac, planAssessment, safeEqual, allowedFromCatalog, catalogMenu, createBotService, ensureRoleToken, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
+import { consumeAssessmentNonce, assessmentMac, planAssessment, safeEqual, allowedFromCatalog, catalogMenu, createBotService, ensureRoleToken, extractJson, type BotDeps, type TaskContext, type TaskResult } from '@indus/bot-core';
 import { commanderPage } from './page';
 import { preparePlan, queueWithoutMission, summarizeReports } from './plan';
 
@@ -18,7 +18,7 @@ const svc = createBotService({
   ],
   autoTask: 'plan',
   page: () => commanderPage(),
-  publicRoutes(app, {env}) {
+  publicRoutes(app, {env, db}) {
     const key = env.INDUS_ASSESSMENT_KEY;
     if (!key || key.length < 32 || key === env.INDUS_BOT_TOKEN) return;
     app.post('/api/internal/assessment-plan', (req,res) => {
@@ -26,6 +26,7 @@ const svc = createBotService({
       if (!Array.isArray(workspaces) || workspaces.length > 4 || !Array.isArray(registered) || registered.length > 128 ||
           typeof nonce !== 'string' || !Number.isSafeInteger(at) || Math.abs(Date.now()-at)>30000 ||
           typeof mac !== 'string' || !safeEqual(mac,assessmentMac(key,'plan',workspaces,registered,nonce,at))) return res.sendStatus(403);
+      if (!consumeAssessmentNonce(db,nonce,at)) return res.sendStatus(409);
       const tools = planAssessment(workspaces,registered);
       res.json({tools, mac:assessmentMac(key,'planned',nonce,tools)});
     });
