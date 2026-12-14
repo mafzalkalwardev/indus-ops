@@ -61,6 +61,7 @@ try {
       "voice",
       "memory",
       "intelligence",
+      "survey",
       "board",
       "business",
       "workflows",

@@ -49,10 +49,17 @@ const request = (url, headers = {}, body) => fetch(base + '/api/' + url, {
 try {
   await start();
   assert.equal((await request('v1/operations')).status, 401);
-  const setup = await request('setup', {}, { username: 'fixture', password: secret(), token: env.INDUS_SETUP_TOKEN });
+  const attempts = await Promise.all(['fixture','other'].map(username =>
+    request('setup', {}, { username, password: secret(), token: env.INDUS_SETUP_TOKEN })));
+  assert.deepEqual(attempts.map(r => r.status).sort(), [200,409]);
+  const setup = attempts.find(r => r.ok);
   assert.equal(setup.status, 200);
   const owner = { cookie: setup.headers.get('set-cookie').split(';')[0] };
   const { csrf } = await setup.json();
+  assert.equal((await request('logout', owner, {})).status, 403);
+  assert.equal((await request('v1/operations', {cookie:'indus.sid=%'})).status, 401);
+  assert.equal((await request('voice/live/lab.html', owner)).status, 404);
+  assert.equal((await request('session', owner)).headers.get('cache-control'), 'no-store');
   const daily = base + '/api/v1/workspaces/agency/daily/briefing';
   const save = headers => fetch(daily, {
     method: 'PUT', headers: { ...headers, 'content-type': 'application/json' },
@@ -89,6 +96,8 @@ try {
   assert.equal(state.workspaces.length, 4);
   assert.equal(state.missions[0].id, workflowId);
   assert.doesNotMatch(JSON.stringify(state), /private fixture title|internal only/);
+  assert.equal((await request('logout', {...owner,'x-csrf-token':csrf}, {})).status, 200);
+  assert.equal((await request('v1/operations', owner)).status, 401);
   console.log('Owner authentication, role checks, redaction and real hub restart passed.');
 } finally {
   await stop();

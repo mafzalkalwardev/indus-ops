@@ -1,3 +1,4 @@
+import { fixturePort } from '../../scripts/fixture-port.mjs';
 // Run against a disposable hub created by this test only. No microphone input.
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -28,9 +29,10 @@ assert.equal(frames[1].silenceMs,640);
 
 const tmp = mkdtempSync(join(tmpdir(),'indus-live-'));
 const token = randomBytes(24).toString('hex');
-const base = 'http://127.0.0.1:47186';
+const port = await fixturePort();
+const base = 'http://127.0.0.1:'+port;
 const child = spawn(process.execPath,['--import','tsx','indus-ops/src/index.ts'],{
-  env:{PATH:process.env.PATH,HOME:tmp,DATA_DIR:tmp,PORT:'47186',HOST:'127.0.0.1',
+  env:{PATH:process.env.PATH,HOME:tmp,DATA_DIR:tmp,PORT:port,HOST:'127.0.0.1',
     COOKIE_SECURE:'0',INDUS_SETUP_TOKEN:token,INDUS_LIVE_VOICE:'1',INDUS_LIVE_MODELS:tmp},
   stdio:['ignore','pipe','inherit']
 });

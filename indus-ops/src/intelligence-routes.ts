@@ -37,6 +37,7 @@ function clientError(error: unknown): { status: number; message: string } {
   const known: Record<string, number> = {
     'Invalid workspace or key': 404,
     'Unknown agent': 404,
+    'Unsupported survey audience': 404,
     'Unknown proposal': 404,
     'Unknown version': 400,
     'Invalid presentation settings': 400,
@@ -45,8 +46,8 @@ function clientError(error: unknown): { status: number; message: string } {
     'Stale proposal': 409,
     'Owner approval required': 400,
   };
-  if (message in known) return { status: known[message], message };
-  throw error;
+  if (Object.hasOwn(known, message)) return { status: known[message], message };
+  return { status: 500, message: 'Intelligence request failed.' };
 }
 
 export function registerIntelligence(app: express.Express, deps: Deps) {

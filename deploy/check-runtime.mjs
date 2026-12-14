@@ -86,6 +86,18 @@ try {
   failures.push(`tsx did not resolve from the install root: ${error instanceof Error ? error.message : error}`);
 }
 
+// The production launcher runs TypeScript via tsx. These runtime reads
+// are invisible to the import scanner and must survive packaging too.
+if (rootPkg.workspaces.includes('indus-ops')) {
+  for (const file of [
+    'src/headquarters.js', 'src/headquarters.css', 'live/lab.html',
+    'live/client.mjs', 'live/capture.mjs', 'live/worker.py',
+    'live/runtime.py', 'live/private.py', 'live/conversation.py',
+  ]) {
+    const info = statSync(path.join(root, 'indus-ops', file), {throwIfNoEntry:false});
+    if (!info?.isFile() || !info.size) failures.push('Missing runtime asset: ' + file);
+  }
+}
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);

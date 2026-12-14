@@ -60,7 +60,7 @@ const attempts = new Map<string, number[]>();
 function cookie(req: express.Request): string {
   const raw = req.headers.cookie || '';
   const hit = raw.split(';').map((part) => part.trim()).find((part) => part.startsWith('indus.sid='));
-  return hit ? decodeURIComponent(hit.slice('indus.sid='.length)) : '';
+  return hit?.match(/^indus\.sid=([a-f0-9]{48})$/)?.[1] || '';
 }
 
 function sessionOf(req: express.Request) {
@@ -99,7 +99,7 @@ async function fleetState() {
   const detailed = await Promise.all(rows.map(async (bot) => {
     const online = Date.now() - new Date(bot.seen_at).getTime() < 45_000;
     try {
-      const response = await fetch(new URL('/api/internal/state', bot.base_url), {
+      const response = await fetch(new URL('/api/internal/state', bot.base_url), { redirect: 'error',
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(2500),
       });
@@ -233,7 +233,7 @@ app.post('/api/internal/register', (req, res) => {
 function jobPoster(baseUrl: string): JobPoster {
   return async (job) => {
     try {
-      const response = await fetch(new URL('/api/internal/jobs', baseUrl), {
+      const response = await fetch(new URL('/api/internal/jobs', baseUrl), { redirect: 'error',
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -259,7 +259,7 @@ async function schedulerGate(): Promise<{ baseUrl: string | null; paused: boolea
   const scheduler = db.prepare(`SELECT base_url FROM registry WHERE id = 'scheduler'`).get() as { base_url: string } | undefined;
   if (!scheduler) return { baseUrl: null, paused: false, available: false };
   try {
-    const response = await fetch(new URL('/api/internal/state', scheduler.base_url), {
+    const response = await fetch(new URL('/api/internal/state', scheduler.base_url), { redirect: 'error',
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(2000),
     });
@@ -391,6 +391,7 @@ app.get('/api/internal/fleet', (req, res) => {
 });
 
 app.get('/api/session', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const user = sessionOf(req);
   const count = (db.prepare(`SELECT COUNT(*) AS n FROM users`).get() as { n: number }).n;
   res.json({
@@ -408,7 +409,12 @@ app.post('/api/setup', async (req, res) => {
   const username = String(req.body?.username || '');
   const password = String(req.body?.password || '');
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username) || password.length < 10) return res.status(400).json({ error: 'Use a username of 3–32 letters and a password of at least 10 characters.' });
-  const id = Number(db.prepare(`INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)`).run(username, await hashPassword(password), new Date().toISOString()).lastInsertRowid);
+  // Hashing yields to other requests. Enforce the singleton in the write itself.
+  const created = db.prepare(`INSERT INTO users (username, password_hash, created_at)
+    SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`)
+    .run(username, await hashPassword(password), new Date().toISOString());
+  if (!created.changes) return res.status(409).json({ error: 'The owner already exists.' });
+  const id = Number(created.lastInsertRowid);
   const sid = randomBytes(24).toString('hex');
   const csrf = randomBytes(18).toString('hex');
   db.prepare(`INSERT INTO sessions (id, user_id, csrf, expires_at) VALUES (?, ?, ?, ?)`).run(sid, id, csrf, Date.now() + 7 * 864e5);
@@ -433,7 +439,7 @@ app.post('/api/login', async (req, res) => {
   res.json({ ok: true, csrf, username: user.username });
 });
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', requireUser, (req, res) => {
   const user = sessionOf(req);
   if (user) db.prepare(`DELETE FROM sessions WHERE id = ?`).run(user.sid);
   res.json({ ok: true });
@@ -457,7 +463,7 @@ app.get('/api/overview', requireUser, async (_req, res) => {
   const scheduler = db.prepare(`SELECT base_url FROM registry WHERE id = 'scheduler'`).get() as { base_url: string } | undefined;
   if (scheduler) {
     try {
-      const response = await fetch(new URL('/api/internal/state', scheduler.base_url), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000) });
+      const response = await fetch(new URL('/api/internal/state', scheduler.base_url), { redirect: 'error', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000) });
       if (response.ok) paused = Boolean((await response.json() as { paused?: boolean }).paused);
     } catch { /* scheduler can be down */ }
   }
@@ -468,7 +474,7 @@ app.get('/api/inbox', requireUser, async (_req, res) => {
   const approvals = [];
   for (const bot of bots()) {
     try {
-      const response = await fetch(new URL('/api/internal/approvals', bot.base_url), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2500) });
+      const response = await fetch(new URL('/api/internal/approvals', bot.base_url), { redirect: 'error', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2500) });
       if (!response.ok) continue;
       const rows = await response.json() as { status: string }[];
       approvals.push(...rows.filter((row) => row.status === 'pending'));
@@ -482,7 +488,7 @@ app.post('/api/inbox/:botId/:id/:action', requireUser, async (req, res) => {
   const bot = db.prepare(`SELECT base_url FROM registry WHERE id = ?`).get(req.params.botId) as { base_url: string } | undefined;
   if (!bot) return res.status(404).json({ error: 'Bot is not registered.' });
   const user = (req as express.Request & { user: { id: number; username: string } }).user;
-  const response = await fetch(new URL(`/api/approvals/${req.params.id}/${req.params.action}`, bot.base_url), {
+  const response = await fetch(new URL(`/api/approvals/${req.params.id}/${req.params.action}`, bot.base_url), { redirect: 'error',
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-indus-sso': signSso(ssoSecret, user, 60) },
     body: JSON.stringify(req.body || {}),
@@ -494,7 +500,7 @@ app.post('/api/inbox/:botId/:id/:action', requireUser, async (req, res) => {
 app.post('/api/instruct', requireUser, async (req, res) => {
   const scheduler = db.prepare(`SELECT base_url FROM registry WHERE id = 'scheduler'`).get() as { base_url: string } | undefined;
   if (!scheduler) return res.status(503).json({ error: 'Scheduler is not registered yet.' });
-  const response = await fetch(new URL('/api/internal/jobs', scheduler.base_url), {
+  const response = await fetch(new URL('/api/internal/jobs', scheduler.base_url), { redirect: 'error',
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -535,7 +541,7 @@ app.post('/api/control', requireUser, async (req, res) => {
   const gate = await schedulerGate();
   if (!gate.baseUrl) return res.status(503).json({ error: 'Scheduler is not registered yet.' });
   if (action !== 'pause' && action !== 'resume') return res.status(400).json({ error: 'Unknown control.' });
-  const response = await fetch(new URL(action === 'pause' ? '/api/internal/pause' : '/api/internal/resume', gate.baseUrl), {
+  const response = await fetch(new URL(action === 'pause' ? '/api/internal/pause' : '/api/internal/resume', gate.baseUrl), { redirect: 'error',
     method: 'POST',
     headers: { authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(3000),
@@ -547,7 +553,7 @@ app.post('/api/control', requireUser, async (req, res) => {
 async function cancelSchedulerJobs(baseUrl: string | null, ids: number[]): Promise<void> {
   if (!baseUrl) return;
   for (const id of ids) {
-    await fetch(new URL(`/api/internal/jobs/${id}/cancel`, baseUrl), {
+    await fetch(new URL(`/api/internal/jobs/${id}/cancel`, baseUrl), { redirect: 'error',
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(2000),
@@ -572,7 +578,7 @@ app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const gate = await schedulerGate();
   if (gate.baseUrl) {
     for (const id of result.jobIds) {
-      await fetch(new URL(`/api/internal/jobs/${id}/cancel`, gate.baseUrl), {
+      await fetch(new URL(`/api/internal/jobs/${id}/cancel`, gate.baseUrl), { redirect: 'error',
         method: 'POST',
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(2000),

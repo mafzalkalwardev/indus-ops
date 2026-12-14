@@ -1,3 +1,4 @@
+import { fixturePort } from "./fixture-port.mjs";
 // Synthetic, deterministic integration checks. No inference, no production configuration.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -15,7 +16,7 @@ const env = {
   HOME: dir,
   DATA_DIR: dir,
   HOST: "127.0.0.1",
-  PORT: String(40000 + (randomBytes(2).readUInt16LE() % 19000)),
+  PORT: await fixturePort(),
   INDUS_SETUP_TOKEN: token(),
   INDUS_SSO_SECRET: token(),
   INDUS_BOT_TOKEN: token(),
