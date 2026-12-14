@@ -4,7 +4,7 @@ const rooms = {
   agency: "INDUS Web Agency",
   "carrier-directory": "Carrier Directory",
   transports: "INDUS Transports LLC",
-  personal: "Muhammad Afzal",
+  personal: "Personal",
 };
 const pages = {
   intelligence: "Personality",
@@ -107,19 +107,39 @@ document.addEventListener("keydown", (e) => {
   }
 });
 let selected = "commander";
+let fleetSelection;
 function fleetView() {
   const room = el("neural-room");
-  room.innerHTML = `<div class="bar"><h2>Neural fleet</h2>${btn("minus", "−")}${btn("fit", "Center")}${btn("plus", "+")}<select aria-label="Select agent" id="pickAgent">${choices(ids)}</select></div><div id="mapbox" tabindex="0" aria-label="Scrollable agent network"></div><div id="agentInfo"></div><p>Gold links show outstanding assignments. Dashed links show dependencies. A brief pulse marks a newly received hub event.</p>`;
+  room.innerHTML = `<div class="bar"><h2>Neural fleet</h2>${btn("minus", "−")}${btn("fit", "Center")}${btn("plus", "+")}${btn("fleetFullscreen", "Fullscreen")}<select aria-label="Select agent" id="pickAgent">${choices(ids)}</select></div><div id="mapbox" tabindex="0" aria-label="Scrollable agent network"></div><div id="agentInfo"></div><p>Gold links show outstanding assignments. Dashed links show dependencies. A cyan pulse marks a received message or hub event.</p>`;
   const box = el("mapbox");
+  const full = el("fleetFullscreen");
+  el("minus").setAttribute("aria-label", "Zoom out");
+  el("plus").setAttribute("aria-label", "Zoom in");
+  full.onclick = async () => {
+    if (document.fullscreenElement === room) await document.exitFullscreen();
+    else if (room.classList.toggle("fleet-expanded")) {
+      try { await room.requestFullscreen?.(); } catch { /* CSS fullscreen fallback. */ }
+      full.textContent = "Return to dashboard";
+    } else full.textContent = "Fullscreen";
+  };
+  const collapse = () => {
+    room.classList.remove("fleet-expanded");
+    full.textContent = "Fullscreen";
+  };
+  const fullscreenChanged = () => { if (!document.fullscreenElement) collapse(); };
+  const keyboard = (event) => {
+    if (event.key === "Escape" && !document.fullscreenElement) collapse();
+  };
+  document.addEventListener("fullscreenchange", fullscreenChanged);
+  room.addEventListener("keydown", keyboard);
   let stats,
     zoom = 1,
     drag,
     events,
-    previous = "",
     trace,
     latest = [];
-  const compact = box.clientWidth < 710;
-  const width = compact ? 474 : 1020,
+  let compact = box.clientWidth < 710;
+  let width = compact ? 474 : 1020,
     height = compact ? 972 : 690;
   const place = (id) => {
     if (compact) {
@@ -152,7 +172,12 @@ function fleetView() {
   }
   el("minus").onclick = () => scale(-0.25);
   el("plus").onclick = () => scale(0.25);
-  el("fit").onclick = () => scale(-3);
+  el("fit").onclick = () => { selected = "commander"; scale(-3); render(); };
+  box.onkeydown = event => {
+    if (event.target.closest("button")) return;
+    const deltas = { ArrowLeft: [-45, 0], ArrowRight: [45, 0], ArrowUp: [0, -45], ArrowDown: [0, 45] };
+    if (deltas[event.key]) { event.preventDefault(); box.scrollBy(...deltas[event.key]); }
+  };
   box.onpointerdown = (e) => {
     if (e.pointerType === "mouse" && !e.target.closest("button")) {
       drag = [e.clientX + box.scrollLeft, e.clientY + box.scrollTop];
@@ -185,7 +210,13 @@ function fleetView() {
         ),
       );
     const bot = (id) => latest.find((b) => b.id === id);
-    const status = (id) => (bot(id) ? stateOf(bot(id)).label : "unavailable");
+    const status = (id) => {
+      const live = bot(id);
+      if (!live || !live.online || live.status === "offline") return "disconnected";
+      if (live.status === "running") return "running";
+      if (live.status === "error") return "warning";
+      return live.status === "idle" ? "idle" : "online";
+    };
     const line = (a, b, style) => {
       const [x, y] = place(a),
         [u, v] = place(b);
@@ -196,7 +227,7 @@ function fleetView() {
         line(
           id,
           "commander",
-          `data-link="${id}" class="${active.some((t) => t.bot_id === id) ? "active" : ""}"`,
+          `data-link="${id}"`,
         ),
       )
       .join("");
@@ -228,19 +259,35 @@ function fleetView() {
           : "";
       })
       .join("");
-    const markup = `<svg viewBox="0 0 ${width} ${height}"><defs><pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#416075" opacity=".37"/></pattern></defs><rect width="100%" height="100%" fill="url(#dots)"/><g transform="${compact ? "translate(-273 141)" : ""}" stroke="#416477" fill="none"><circle cx="510" cy="345" r="176"/><circle cx="510" cy="345" r="143" stroke-dasharray="3 8"/><circle cx="510" cy="345" r="111" stroke="#ae945a"/></g>${wires + deps}${ids
+    const markup = `<svg viewBox="0 0 ${width} ${height}"><defs><pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#416075" opacity=".37"/></pattern></defs><rect width="100%" height="100%" fill="url(#dots)"/><g transform="${compact ? "translate(-273 141)" : ""}" stroke="#416477" fill="none"><circle cx="510" cy="345" r="176"/><circle cx="510" cy="345" r="143" stroke-dasharray="3 8"/><circle cx="510" cy="345" r="111" stroke="#ae945a"/></g>${wires}<g id="fleet-dependencies"></g><g id="fleet-event-links"></g>${ids
       .map((id) => {
         const [x, y] = place(id);
-        return `<foreignObject x="${x - 71}" y="${y - 48}" width="142" height="96"><button xmlns="http://www.w3.org/1999/xhtml" data-id="${id}" aria-pressed="${selected === id}" style="--accent:${agentPalette[id]}"><svg viewBox="-36 -36 72 72"><path d="${glyphs[id]}" fill="none" stroke="currentColor" stroke-width="4"/></svg>${id.toUpperCase()}<small>${status(id)}</small></button></foreignObject>`;
+        return `<foreignObject x="${x - 71}" y="${y - 48}" width="142" height="96"><button xmlns="http://www.w3.org/1999/xhtml" data-id="${id}" aria-pressed="false" style="--accent:${agentPalette[id]}"><svg viewBox="-36 -36 72 72"><path d="${glyphs[id]}" fill="none" stroke="currentColor" stroke-width="4"/></svg>${id.toUpperCase()}<small></small></button></foreignObject>`;
       })
       .join("")}</svg>`;
-    if (previous !== markup) {
+    if (!box.firstChild || box.dataset.layout !== String(compact)) {
       const focus = document.activeElement?.dataset.id;
       box.innerHTML = markup;
+      box.dataset.layout = String(compact);
       scale(0);
-      previous = markup;
       if (focus) box.querySelector('[data-id="' + focus + '"]')?.focus();
     }
+    const dependencies = box.querySelector("#fleet-dependencies");
+    if (dependencies.innerHTML !== deps && dependencies.dataset.markup !== deps) {
+      dependencies.innerHTML = deps;
+      dependencies.dataset.markup = deps;
+    }
+    const assigned = new Set(active.map(t => t.bot_id));
+    for (const node of box.querySelectorAll("button[data-id]")) {
+      const id = node.dataset.id;
+      node.setAttribute("aria-pressed", String(id === selected));
+      const state = status(id);
+      node.dataset.state = state;
+      const label = node.querySelector("small");
+      if (label.textContent !== state) label.textContent = state;
+      node.setAttribute("aria-label", id + " · " + state);
+    }
+    for (const wire of box.querySelectorAll("[data-link]")) wire.classList.toggle("active", assigned.has(wire.dataset.link));
     el("pickAgent").value = selected;
     const b = bot(selected),
       usage = stats?.agents.find((a) => a.agent === selected);
@@ -253,8 +300,27 @@ function fleetView() {
         .join("") +
       (b ? `<a href="/bots/${selected}/">Open agent dashboard →</a>` : "");
   }
+  render();
+  const refreshConversations = fleetConversation(room, box);
+  const closeConversations = leave;
+  const resize = new ResizeObserver(() => {
+    const next = !room.classList.contains("fleet-expanded") && box.clientWidth < 710;
+    if (next === compact) return;
+    compact = next;
+    width = compact ? 474 : 1020;
+    height = compact ? 972 : 690;
+    render();
+  });
+  resize.observe(box);
+  leave = () => {
+    closeConversations();
+    resize.disconnect();
+    document.removeEventListener("fullscreenchange", fullscreenChanged);
+    if (document.fullscreenElement === room) void document.exitFullscreen().catch(() => {});
+  };
   let busy = false;
   return async (bots) => {
+    void refreshConversations();
     latest = bots;
     render();
     if (busy) return;
@@ -285,6 +351,504 @@ function fleetView() {
     }
   };
 }
+async function* voiceFrames(response, onReader = () => {}) {
+  if (!response.ok) {
+    const body = await response.text();
+    let message = "Speech unavailable (" + response.status + ").";
+    try { message = JSON.parse(body.split("\n").filter(Boolean).at(-1)).error || message; } catch {}
+    throw Error(message);
+  }
+  if (!response.body) throw Error("Speech stream unavailable.");
+  const reader = response.body.getReader();
+  onReader(reader);
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      pending += decoder.decode(value, { stream: !done });
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) if (line.trim()) yield JSON.parse(line);
+      if (done) {
+        if (pending.trim()) yield JSON.parse(pending);
+        break;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+    onReader(null);
+  }
+}
+function playVoiceWav(player, b64, onPlaying) {
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+      player.onplaying = player.onended = player.onerror = null;
+    };
+    const fail = error => { cleanup(); reject(error instanceof Error ? error : Error("Audio playback unavailable.")); };
+    player.onplaying = onPlaying;
+    player.onended = () => { cleanup(); resolve(); };
+    player.onerror = fail;
+    player.src = url;
+    player.play().catch(fail);
+  });
+}
+function fleetConversation(room, box) {
+  room.insertAdjacentHTML("afterend", `<section class="hq fleet-conversation" aria-labelledby="fleet-conversation-title">
+    <div class="bar"><h2 id="fleet-conversation-title">Fleet conversations</h2><span id="fleetNew" class="count" hidden></span></div>
+    <div class="fleet-fields">
+      <label>Workspace<select id="fleetWorkspace">${roomOptions}</select></label>
+      <label>Thread<select id="fleetThread"><option value="">All conversations</option></select></label>
+      <label>Search messages<input id="fleetFind" type="search" maxlength="100"></label>
+      <label>Voice mode<select id="fleetVoice"><option value="ask">Ask First</option><option value="open">Always Allow While Open</option><option value="commander">Commander Only</option><option value="silent">Silent</option></select></label>
+    </div>
+    <div class="bar">${btn("fleetAudio", "Enable audio")}${btn("fleetMute", "Mute fleet")}${btn("fleetStop", "Stop Speaking")}
+      ${btn("fleetBrief", "Prepare Commander briefing")}${btn("fleetUnmuteCategories", "Reset category mutes")}<a id="fleetExport">Export transcript</a>
+      <label class="fleet-retention">History retention<select id="fleetRetention">${[7, 30, 90].map(days => opt(days, days + " days")).join("")}</select></label></div>
+    <p id="fleetNotice" role="status"></p><div id="fleetInvites" aria-label="Speech requests"></div>
+    <audio id="fleetPlayer"></audio><canvas id="fleetWave" width="360" height="44" aria-label="Playback waveform" hidden></canvas>
+    <p id="fleetPlayback" role="status"></p><div id="fleetMessages" aria-label="Conversation messages" tabindex="0"></div><button class="ghost" id="fleetOlder" hidden>Load older messages</button>
+    <form id="fleetCompose">
+      <div class="bar"><label>Mention agent<select id="fleetTarget">${choices(["commander", ...ids.filter(id => id !== "commander")])}</select></label>
+      ${btn("fleetAgentMute", "Mute agent")}<button class="ghost" type="button" id="fleetNewThread">New conversation</button></div>
+      <label>Message<textarea id="fleetText" maxlength="1600" required></textarea></label>
+      <button class="primary" type="submit">Send message</button>
+    </form>
+    <details><summary>Operational goals and routines</summary><div id="fleetGoals"></div>
+      <form id="fleetGoalForm" class="fleet-fields"><label>Goal<input id="fleetGoal" maxlength="220" required></label>
+      <label>Responsible agent<select id="fleetGoalAgent">${choices(ids)}</select></label>
+      <label>Priority<select id="fleetGoalPriority">${choices([3, 5, 4, 2, 1])}</select></label>
+      <button class="ghost">Save goal</button></form><div id="fleetRoutines"></div></details></section>`);
+  const section = el("fleetMessages").closest("section");
+  const workspace = el("fleetWorkspace"), thread = el("fleetThread"), target = el("fleetTarget");
+  const messages = el("fleetMessages"), invites = el("fleetInvites"), notice = el("fleetNotice");
+  const player = el("fleetPlayer"), playback = el("fleetPlayback"), canvas = el("fleetWave");
+  const bus = typeof BroadcastChannel === "function" ? new BroadcastChannel("indus-fleet-voice") : null;
+  const initial = fleetSelection;
+  fleetSelection = undefined;
+  if (initial) workspace.value = initial.workspace;
+  let pendingThread = initial?.thread;
+  let scope = workspace.value, cursor = 0, store = new Map(), generation = 0, refreshing = false;
+  let settings, lastRetention, active, voiceEpoch = 0, audioContext, analyser, audible = false;
+  let unseen = 0, newest = false, currentSpeaker = null, errorState = false;
+  const endpoint = (path, w = scope) => "/api/fleet/" + encodeURIComponent(w) + "/" + path;
+  const controls = (action) => async (e) => {
+    e?.preventDefault();
+    const button = e?.currentTarget instanceof HTMLButtonElement ? e.currentTarget : null;
+    if (button) button.disabled = true;
+    try { await action(e); }
+    catch (error) { if (section.isConnected) notice.textContent = error.message; }
+    finally { if (button) button.disabled = false; }
+  };
+  function setSpeaker(agent) {
+    currentSpeaker = agent;
+    for (const node of box.querySelectorAll("button[data-id]")) {
+      const speaking = node.dataset.id === agent;
+      const muted = settings?.muted || settings?.mode === "silent" || settings?.agents[node.dataset.id] === "mute" ||
+        (settings?.mode === "commander" && node.dataset.id !== "commander");
+      node.classList.toggle("speaking", speaking);
+      node.classList.toggle("fleet-node-muted", !!muted);
+      node.querySelector("small").textContent = speaking ? "speaking" : muted ? "muted" : node.dataset.state;
+      node.setAttribute("aria-label", node.dataset.id + " · " + node.querySelector("small").textContent);
+    }
+  }
+  function flash(origin, destination) {
+    if (!ids.includes(origin) || !ids.includes(destination) || origin === destination) return;
+    const from = box.querySelector('[data-id="' + origin + '"]').parentElement;
+    const to = box.querySelector('[data-id="' + destination + '"]').parentElement;
+    const link = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    for (const [name, value] of Object.entries({ x1: +from.getAttribute("x") + 71, y1: +from.getAttribute("y") + 48,
+      x2: +to.getAttribute("x") + 71, y2: +to.getAttribute("y") + 48, class: "fleet-message-link" })) link.setAttribute(name, value);
+    box.querySelector("#fleet-event-links").append(link);
+    setTimeout(() => link.remove(), 1800);
+  }
+  function paint() {
+    const selected = pendingThread || thread.value, query = el("fleetFind").value.trim().toLowerCase();
+    const all = [...store.values()].sort((a, b) => b.seq - a.seq);
+    const threads = new Map();
+    for (const m of all) threads.set(m.thread, m);
+    const options = opt("", "All conversations") + [...threads].map(([id, m]) =>
+      opt(id, (m.origin === "owner" ? m.target : m.origin) + " · " + m.text.slice(0, 55))).join("");
+    if (thread.dataset.options !== options) {
+      thread.innerHTML = options;
+      thread.dataset.options = options;
+      thread.value = threads.has(selected) ? selected : "";
+      if (thread.value) pendingThread = undefined;
+    }
+    const markup = all.filter(m => (!thread.value || m.thread === thread.value) &&
+      (!query || [m.origin, m.target, m.text, m.kind].join(" ").toLowerCase().includes(query))).map(m => {
+      const evidence = m.evidence.map(e => `<li>${esc(e.classification === "synthetic" ? "Synthetic fixture" : "Recorded observation")}
+        · ${esc(e.source)} · ${esc(new Date(e.at).toLocaleString())} · ${esc(e.id)} · confidence ${Math.round(e.confidence * 100)}%
+        ${e.mission ? `<a href="/api/v1/missions/${Number(e.mission)}">Originating mission #${Number(e.mission)}</a>` : ""}</li>`).join("");
+      const label = { observation: "Recorded observation", suggestion: "Suggestion", draft: "Draft",
+        unavailable: "Unavailable", instruction: "Owner instruction", decision: "Owner record", briefing: "Briefing" }[m.kind];
+      return `<article class="fleet-message">
+        <div class="bar"><b>${esc(m.origin)} → ${esc(m.target)}</b><span>${esc(label)} · P${m.priority} · ${esc(m.delivery === "dead" ? "Undelivered" : m.delivery)}</span>
+        <time datetime="${esc(m.at)}">${esc(new Date(m.at).toLocaleString())}</time></div><p>${esc(m.text)}</p>
+        ${evidence ? `<details><summary>Evidence (${m.evidence.length})</summary><ul>${evidence}</ul></details>` : ""}
+        <button class="ghost" type="button" data-fleet-reply="${esc(m.id)}">Reply</button>
+        ${ids.includes(m.origin) && Date.parse(m.expiresAt) > Date.now() && !["pending","preparing"].includes(m.speech)
+          ? `<button class="ghost" type="button" data-fleet-audio="${esc(m.id)}">Request playback</button>` : ""}</article>`;
+    }).join("") || "<p>No messages in this view.</p>";
+    if (messages.dataset.markup !== markup && !messages.contains(document.activeElement)) {
+      messages.innerHTML = markup;
+      messages.dataset.markup = markup;
+    }
+    el("fleetNew").textContent = unseen + " new";
+    el("fleetNew").hidden = unseen === 0;
+  }
+  messages.onfocusout = () => setTimeout(() => { if (section.isConnected) paint(); }, 0);
+  messages.onclick = controls(async e => {
+    const play = e.target.closest("[data-fleet-audio]");
+    if (play) {
+      await post(endpoint("speech/" + play.dataset.fleetAudio), { action: "request" });
+      workspace.focus();
+      await refresh();
+      return;
+    }
+    const button = e.target.closest("[data-fleet-reply]");
+    if (!button) return;
+    const m = store.get(button.dataset.fleetReply);
+    if (!m) return;
+    thread.value = m.thread;
+    target.value = ids.includes(m.origin) ? m.origin : ids.includes(m.target) ? m.target : "commander";
+    paint();
+    paintMute();
+    el("fleetText").focus();
+  });
+  el("fleetOlder").onclick = controls(async () => {
+    const w = scope, before = Math.min(...[...store.values()].map(m => m.seq));
+    if (!Number.isFinite(before)) return;
+    const result = await api(endpoint("messages?before=" + before, w));
+    if (w !== scope || !section.isConnected) return;
+    for (const m of result.messages) store.set(m.id, m);
+    el("fleetOlder").hidden = result.messages.length < 100;
+    paint();
+  });
+  thread.onchange = () => { unseen = 0; paint(); };
+  el("fleetFind").oninput = paint;
+  function paintMute() {
+    el("fleetAgentMute").textContent = settings?.agents[target.value] === "mute" ? "Unmute agent" : "Mute agent";
+  }
+  target.onchange = paintMute;
+
+  function permits(m) {
+    return !settings.muted && settings.mode !== "silent" && settings.agents[m.origin] !== "mute" &&
+      (settings.mode !== "commander" || m.origin === "commander") && !settings.categories.includes(m.category);
+  }
+  function paintInvites(rows) {
+    const markup = rows.map(m => `<article class="fleet-invite">
+      <strong>${m.kind === "briefing" ? "Boss, I have a briefing ready. May I speak?" : esc(m.origin) + " requests to speak"}</strong>
+      <p class="sub">${esc(m.category)} · P${m.priority} · ${esc(new Date(m.at).toLocaleString())}</p><p>${esc(m.text.length > 280 ? m.text.slice(0, 278).replace(/\s+\S*$/, "") + "…" : m.text)}</p>
+      <div class="bar" data-speech-message="${esc(m.id)}">
+        <button type="button" class="primary" data-speech="allow" ${permits(m) ? "" : "disabled"}>${m.kind === "briefing" ? "Listen" : "Allow"}</button>
+        <button type="button" class="ghost" data-speech="read">Read instead</button>
+        <button type="button" class="ghost" data-speech="later">${m.kind === "briefing" ? "Postpone" : "Later"}</button>
+        <button type="button" class="ghost" data-speech="dismiss">Dismiss</button>
+        <button type="button" class="ghost" data-speech="always" ${permits(m) ? "" : "disabled"}>Always Allow This Agent</button>
+        <button type="button" class="ghost" data-speech="category">Mute this category</button></div></article>`).join("");
+    if (invites.dataset.markup !== markup && !invites.contains(document.activeElement)) {
+      invites.innerHTML = markup;
+      invites.dataset.markup = markup;
+    }
+  }
+  let latestInvites = [];
+  invites.onfocusout = () => setTimeout(() => { if (section.isConnected && settings) paintInvites(latestInvites); }, 0);
+  invites.onclick = controls(async (e) => {
+    const action = e.target.closest("[data-speech]")?.dataset.speech;
+    if (!action) return;
+    const m = latestInvites.find(m => m.id === e.target.closest("[data-speech-message]").dataset.speechMessage);
+    if (!m) return;
+    if (action === "allow" || action === "always") return speak(m, action, false);
+    if (action === "category") await changeSettings({ category: m.category });
+    else await post(endpoint("speech/" + m.id), { action });
+    if (action === "read") { thread.value = m.thread; paint(); messages.focus(); }
+    else if (document.activeElement?.closest("[data-speech-message]")) workspace.focus();
+    await refresh();
+  });
+
+  function unlock() {
+    audible = true;
+    if (typeof AudioContext === "function") {
+      audioContext ||= new AudioContext();
+      if (!analyser) {
+        analyser = audioContext.createAnalyser();
+        analyser.fftSize = 512;
+        audioContext.createMediaElementSource(player).connect(analyser);
+        analyser.connect(audioContext.destination);
+      }
+      return audioContext.resume().catch(() => { audible = false; });
+    }
+    return Promise.resolve();
+  }
+  function waveform(epoch) {
+    if (!analyser || player.paused || epoch !== voiceEpoch) { canvas.hidden = true; return; }
+    const samples = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(samples);
+    canvas.hidden = false;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "#a4f1db";
+    ctx.beginPath();
+    samples.forEach((v, i) => ctx.lineTo(i * canvas.width / (samples.length - 1), v * canvas.height / 255));
+    ctx.stroke();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) requestAnimationFrame(() => waveform(epoch));
+  }
+  function clearPlayer() {
+    player.pause();
+    player.onended?.();
+    player.removeAttribute("src");
+    player.load();
+    canvas.hidden = true;
+    setSpeaker(null);
+  }
+  function halt(send = true) {
+    voiceEpoch++;
+    const turn = active;
+    active = null;
+    turn?.abort.abort();
+    clearPlayer();
+    if (turn) {
+      clearInterval(turn.heartbeat);
+      if (send && turn.turnId) void fetch(endpoint("speech/" + turn.message.id, turn.message.workspace), {
+        method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-csrf-token": csrf },
+        body: JSON.stringify({ action: "interrupt", turnId: turn.turnId }),
+      }).catch(() => {});
+    }
+    playback.textContent = "";
+  }
+  async function speak(message, action, auto) {
+    if (active || document.hidden || !permits(message)) return;
+    const unlockAudio = auto ? Promise.resolve() : unlock();
+    const epoch = ++voiceEpoch, abort = new AbortController();
+    const turn = { message, abort };
+    active = turn;
+    playback.textContent = "Preparing " + message.origin + " audio…";
+    const path = endpoint("speech/" + message.id, message.workspace);
+    const lifecycle = action => post(path, { action, turnId: turn.turnId });
+    let completed = false, failed = false;
+    try {
+      const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json",
+        "x-csrf-token": csrf }, body: JSON.stringify({ action, auto, stream: true }), signal: abort.signal });
+      let started = false, rendered = 0, done;
+      for await (const frame of voiceFrames(response)) {
+        if (epoch !== voiceEpoch) return;
+        if (frame.type === "lease") {
+          turn.turnId = frame.turnId;
+          turn.heartbeat = setInterval(() => lifecycle("heartbeat").catch(() => halt(false)), 3000);
+        }
+        if (frame.type === "chunk" && frame.chunk.wavBase64) {
+          await unlockAudio;
+          if (epoch !== voiceEpoch) return;
+          const chunk = frame.chunk;
+          await playVoiceWav(player, chunk.wavBase64, () => {
+            if (epoch !== voiceEpoch || chunk.kind !== "speech") return;
+            rendered++;
+            if (!started) { started = true; void lifecycle("started").catch(() => halt(false)); }
+            setSpeaker(message.origin);
+            playback.textContent = `${message.origin} · segment ${rendered} · ${chunk.text}`;
+            waveform(epoch);
+          });
+        }
+        if (frame.type === "done") done = frame;
+      }
+      if (epoch !== voiceEpoch) return;
+      if (!done) throw Error("Speech stream was interrupted.");
+      if (!done.spoken) {
+        failed = true;
+        playback.textContent = "Text only · " + done.reason;
+        return;
+      }
+      await lifecycle("ended");
+      completed = true;
+      playback.textContent = "Playback ended";
+    } catch (error) {
+      if (epoch === voiceEpoch) {
+        failed = true;
+        if (turn.turnId) await lifecycle("interrupt").catch(() => {});
+        playback.textContent = "Text only · " + error.message;
+      }
+    } finally {
+      clearInterval(turn.heartbeat);
+      if (epoch === voiceEpoch) {
+        if (turn.turnId && !completed && !failed) void lifecycle("interrupt").catch(() => {});
+        clearPlayer();
+        active = null;
+        void refresh();
+      }
+    }
+  }
+  function hidden() { if (document.hidden) { halt(); audible = false; } else void refresh(); }
+  function pagehide() { halt(); }
+  document.addEventListener("visibilitychange", hidden);
+  window.addEventListener("pagehide", pagehide);
+  if (bus) bus.onmessage = () => { halt(false); void refresh(); };
+  leave = () => {
+    halt();
+    document.removeEventListener("visibilitychange", hidden);
+    window.removeEventListener("pagehide", pagehide);
+    bus?.close();
+    audioContext?.close().catch(() => {});
+  };
+
+  async function changeSettings(value) {
+    halt();
+    settings = await post("/api/fleet/settings", value, "PUT");
+    bus?.postMessage("preferences");
+    await refresh();
+  }
+  el("fleetVoice").onchange = controls(() => changeSettings({ mode: el("fleetVoice").value }));
+  el("fleetMute").onclick = controls(() => changeSettings({ muted: !settings?.muted }));
+  el("fleetUnmuteCategories").onclick = controls(() => changeSettings({ clearCategories: true }));
+  el("fleetAgentMute").onclick = controls(() => changeSettings({
+    agent: target.value, permission: settings?.agents[target.value] === "mute" ? "default" : "mute",
+  }));
+  el("fleetAudio").onclick = controls(async () => {
+    await unlock();
+    notice.textContent = audible ? "Audio enabled while this Fleet tab is visible." : "Audio could not be enabled.";
+    await refresh();
+  });
+  el("fleetStop").onclick = controls(async () => {
+    halt(); audible = false;
+    bus?.postMessage("stop");
+    await post("/api/fleet/speech/stop", {});
+    notice.textContent = "Fleet playback stopped.";
+    await refresh();
+  });
+  el("fleetRetention").onchange = controls(async () => {
+    const days = Number(el("fleetRetention").value);
+    if (days < lastRetention && !confirm("Remove conversation history older than " + days + " days?")) {
+      el("fleetRetention").value = lastRetention;
+      return;
+    }
+    await post(endpoint("retention"), { days, confirm: true }, "PUT");
+    cursor = 0; store.clear(); newest = false;
+    await refresh();
+  });
+  el("fleetBrief").onclick = controls(async () => {
+    await post(endpoint("briefing"), { requestId: crypto.randomUUID() });
+    await refresh();
+  });
+  let sendId;
+  el("fleetText").oninput = () => { sendId = undefined; };
+  el("fleetNewThread").onclick = () => { thread.value = ""; paint(); el("fleetText").focus(); };
+  el("fleetCompose").onsubmit = controls(async () => {
+    const text = el("fleetText").value;
+    const workspaceAtSend = scope;
+    sendId ||= crypto.randomUUID();
+    const m = await post(endpoint("messages"), { requestId: sendId, target: target.value, text, thread: thread.value || undefined });
+    if (scope !== workspaceAtSend) return;
+    el("fleetText").value = ""; sendId = undefined;
+    await refresh();
+    thread.value = m.thread;
+    paint();
+  });
+
+  async function plans() {
+    const w = scope;
+    const [data, schedules] = await Promise.all([api(endpoint("goals", w)), api(endpoint("routines", w))]);
+    if (!section.isConnected || scope !== w) return;
+    el("fleetGoals").innerHTML = data.goals.map(g => `<div class="rowline"><span>${esc(g.title)} · P${g.priority} · ${esc(g.agent)}</span>
+      <button type="button" class="ghost" data-goal-id="${esc(g.id)}">${g.state === "done" ? "Reopen" : "Mark done"}</button></div>`).join("") || "<p>No operational goals.</p>";
+    el("fleetGoals").onclick = controls(async e => {
+      const goal = data.goals.find(g => g.id === e.target.dataset.goalId);
+      if (!goal) return;
+      await post(endpoint("goals", w), { ...goal, state: goal.state === "done" ? "open" : "done" });
+      await plans();
+    });
+    el("fleetRoutines").innerHTML = `<p class="sub">Asia/Karachi · ${schedules.enabled ? "Read-only briefings" : "Routine worker disabled on this host"}</p>` +
+      schedules.routines.map(r => `<form class="bar" data-routine="${esc(r.name)}"><b>${esc(r.name)}</b>
+        <label>Time <input type="time" required value="${esc(r.time)}"></label><label><input type="checkbox" ${r.active ? "checked" : ""}>Active</label>
+        <button class="ghost">Save routine</button></form>`).join("");
+    for (const form of el("fleetRoutines").querySelectorAll("form")) form.onsubmit = controls(async () => {
+      await post(endpoint("routines/" + form.dataset.routine, w), {
+        time: form.querySelector("[type=time]").value, active: form.querySelector("[type=checkbox]").checked,
+      }, "PUT");
+      notice.textContent = "Routine saved.";
+    });
+  }
+  el("fleetGoalForm").onsubmit = controls(async () => {
+    await post(endpoint("goals"), {
+      title: el("fleetGoal").value, agent: el("fleetGoalAgent").value, priority: Number(el("fleetGoalPriority").value),
+    });
+    el("fleetGoal").value = "";
+    await plans();
+  });
+  el("fleetGoals").parentElement.ontoggle = controls(async () => {
+    if (el("fleetGoals").parentElement.open) await plans();
+  });
+  workspace.onchange = controls(async () => {
+    halt();
+    scope = workspace.value; pendingThread = undefined; generation++; cursor = 0; store.clear(); newest = false; unseen = 0; sendId = undefined;
+    thread.value = ""; el("fleetOlder").hidden = true; el("fleetText").value = ""; latestInvites = []; invites.replaceChildren(); invites.dataset.markup = "";
+    el("fleetExport").href = endpoint("export");
+    paint();
+    await refresh();
+    if (el("fleetGoals").parentElement.open) await plans();
+  });
+  el("fleetExport").href = endpoint("export");
+  async function refresh() {
+    if (!section.isConnected || refreshing || document.hidden) return;
+    refreshing = true;
+    const ticket = generation;
+    try {
+      const result = await api(endpoint("messages" + (cursor ? "?after=" + cursor : "")));
+      if (!section.isConnected || ticket !== generation) return;
+      settings = result.settings;
+      if (!cursor) el("fleetOlder").hidden = result.messages.length < 100;
+      if (pendingThread && !result.messages.some(m => m.thread === pendingThread)) {
+        const earlier = await api(endpoint("messages?thread=" + encodeURIComponent(pendingThread)));
+        if (ticket !== generation || !section.isConnected) return;
+        for (const m of earlier.messages) store.set(m.id, m);
+      }
+      if (active && (!permits(active.message) ||
+          result.updates.some(m => m.id === active.message.id && ["interrupted", "dismissed", "expired"].includes(m.speech)))) halt();
+      el("fleetVoice").value = settings.mode;
+      el("fleetMute").textContent = settings.muted ? "Unmute fleet" : "Mute fleet";
+      el("fleetUnmuteCategories").hidden = !settings.categories.length;
+      el("fleetRetention").value = result.retention;
+      lastRetention = result.retention;
+      paintMute();
+      for (const m of result.messages) {
+        store.set(m.id, m);
+        if (newest) { unseen++; flash(m.origin, m.target); }
+        cursor = Math.max(cursor, m.seq);
+      }
+      for (const update of result.updates) {
+        const m = store.get(update.id);
+        if (m) Object.assign(m, update);
+      }
+      if (store.size > 1000) {
+        const oldest = [...store.values()].sort((a, b) => a.seq - b.seq).slice(0, store.size - 1000);
+        for (const m of oldest) store.delete(m.id);
+      }
+      newest = true;
+      latestInvites = result.notices;
+      for (const m of latestInvites) store.set(m.id, m);
+      paint();
+      paintInvites(latestInvites);
+      setSpeaker(active ? currentSpeaker : result.speaking);
+      if (errorState) notice.textContent = "Fleet conversation connection restored.";
+      errorState = false;
+      if (audible && !active && !result.speaking) {
+        const next = latestInvites.find(m => permits(m) && (settings.mode === "open" ||
+          settings.mode === "commander" || settings.agents[m.origin] === "allow"));
+        if (next) void speak(next, "allow", true);
+      }
+    } catch (error) {
+      if (section.isConnected) { errorState = true; notice.textContent = error.message; }
+    } finally {
+      refreshing = false;
+      if (ticket !== generation) void refresh();
+    }
+  }
+  void refresh();
+  return refresh;
+}
 function livePage(name) {
   shell(
     pages[name],
@@ -292,6 +856,25 @@ function livePage(name) {
     name,
   );
   const target = el("snapshot");
+  if (name === "executive") {
+    target.insertAdjacentHTML("afterend", pane("Workspace priorities", `<label>Workspace<select id="executiveScope">${roomOptions}</select></label>
+      <div id="executiveWorkspace" role="status"></div>`));
+    const scope = el("executiveScope"), content = el("executiveWorkspace");
+    scope.onchange = async () => {
+      const workspace = scope.value;
+      const data = await api("/api/fleet/" + workspace + "/summary");
+      if (!content.isConnected || scope.value !== workspace) return;
+      content.innerHTML = data.priorities.map(goal => row(goal.title, "P" + goal.priority + " · " + goal.agent)).join("") ||
+        "<p>No open goals in this workspace.</p>";
+      content.insertAdjacentHTML("beforeend", data.activity.map(t => row("Messages · " + t.delivery, t.count)).join(""));
+      if (data.latest) {
+        content.insertAdjacentHTML("beforeend", `<h3>Latest Commander briefing</h3><time>${esc(new Date(data.latest.at).toLocaleString())}</time>
+          <p>${esc(data.latest.text)}</p><a href="#overview" id="executiveBriefLink">Open briefing and evidence</a>`);
+        el("executiveBriefLink").onclick = () => { fleetSelection = { workspace, thread: data.latest.thread }; };
+      } else content.insertAdjacentHTML("beforeend", "<p>No Commander briefing recorded.</p>");
+    };
+    void scope.onchange().catch(report);
+  }
   async function refresh() {
     const [fleet, m, v, ops] = await Promise.all(
       [
@@ -469,6 +1052,12 @@ async function business(w, desk, reload) {
     "Report",
     "Approval request",
     "Deadline",
+    ...{
+      agency: ["Website health", "SEO", "Development issue", "Inquiry", "Sales opportunity", "Campaign draft", "Campaign performance"],
+      "carrier-directory": ["FMCSA ingestion", "Validation quality", "Last refresh", "Rejected or stale entries", "Search readiness", "Subscription opportunity"],
+      transports: ["Carrier", "Dispatch", "Sales pipeline", "Customer service", "Invoice", "Quote", "Revenue evidence", "Team activity"],
+      personal: ["Goal", "University task", "Career task", "Calendar", "Executive planning"],
+    }[w],
   ];
   desk.innerHTML = `<div class="eyebrow">Private owner records</div><h2>${rooms[w]}</h2><p>Owner-entered records only. Fleet-wide missions and approval queues are excluded.</p><div class="split">${categories
     .map((k) => {
@@ -500,155 +1089,146 @@ async function business(w, desk, reload) {
     if (desk.isConnected) reload();
   };
 }
+function fleetRuns(data, host, workspace, refresh) {
+  const markup = data.runs.map(run => `<article class="fleet-message"><h3>${esc(run.name)}</h3>
+    <p>${esc(run.state)} · ${esc(new Date(run.updatedAt).toLocaleString())}</p>
+    <ol>${run.steps.map(step => `<li>Step ${step.position + 1} · ${esc(step.agent || "Owner approval")} · ${esc(step.state)} · ${step.attempts} attempts
+      ${run.state === "running" && step.state === "approval" ? `<button class="ghost" data-run="${esc(run.id)}" data-position="${step.position}" data-run-action="approve">Approve review step</button>
+        <button class="ghost" data-run="${esc(run.id)}" data-position="${step.position}" data-run-action="reject">Reject</button>` : ""}</li>`).join("")}</ol>
+    <a href="#overview" data-fleet-thread="${esc(run.thread)}">Open run conversation</a>
+    ${run.state === "running" ? `<button class="ghost" data-run="${esc(run.id)}" data-run-action="cancel">Cancel run</button>` : ""}
+    <details><summary>Recorded timeline</summary><ol>${run.timeline.map(entry =>
+      `<li>${esc(new Date(entry.at).toLocaleString())} · Step ${entry.position + 1} · ${esc(entry.state)}</li>`).join("")}</ol></details>
+    </article>`).join("") || "<p>No recorded runs.</p>";
+  if (host.dataset.markup === markup) return;
+  host.dataset.markup = markup;
+  host.innerHTML = markup;
+  host.onclick = async event => {
+    const link = event.target.closest("[data-fleet-thread]");
+    if (link) fleetSelection = { workspace, thread: link.dataset.fleetThread };
+    const clicked = event.target.closest("[data-run-action]");
+    if (!clicked) return;
+    clicked.disabled = true;
+    try {
+      await post("/api/fleet/" + workspace + "/workflow-runs/" + clicked.dataset.run, {
+        action: clicked.dataset.runAction, position: Number(clicked.dataset.position),
+      });
+      await refresh();
+    } catch (error) { report(error); }
+    finally { clicked.disabled = false; }
+  };
+}
 async function workflow(w, desk) {
-  const [daily, notes] = await Promise.all([
-    optional(base(w) + "/daily"),
-    records(w),
-  ]);
+  const endpoint = "/api/fleet/" + w + "/workflows";
+  const [daily, initial] = await Promise.all([optional(base(w) + "/daily"), api(endpoint)]);
   if (!desk.isConnected) return;
   const tasks = daily?.plan || [];
-  desk.innerHTML = `<h2>Workflow builder</h2><p>Design only. Saving a preview changes the time used by any previously armed lab schedule.</p><div class="split"><label>Trigger<select id="trigger">${choices(["Manual", "Daily"])}</select></label><label>Schedule time<input type="time" id="clock" value="09:00"></label><label>Agent task<select id="template">${tasks.map((t, i) => opt(i, t.agent + " · " + t.task)).join("") || choices(ids.map((a) => a + " · instruct"))}</select></label><label>Condition<select id="condition">${choices(["Always", "Previous step succeeded", "Previous step failed"])}</select></label><label>Depends on<select id="dependency">${opt(0, "Trigger")}</select></label><label>Retries<input id="retries" type="number" min="0" max="3" value="0"></label><label>On failure<select id="fault">${choices(["Stop", "Request owner review"])}</select></label></div><div class="bar">${btn("append", "Add task")}${btn("gate", "Add approval")}${btn("undo", "Undo")}</div><div id="graph" class="bar"></div><p id="dry" role="status"></p>${btn("validate", "Validate & preview")}${btn("draft", "Save draft")}<h2>Schedule preferences</h2><p>Only the selected catalog task and time can be saved as a backend preview.</p>${btn("schedule", "Save daily preview")}<p id="scheduled"></p><h2>Draft history</h2><div id="versions">${
-    notes
-      .filter((r) => r.title === "Workflow draft")
-      .map((r) => row(r.createdAt, r.body))
-      .join("") || "No saved drafts."
-  }</div>`;
+  const triggers = [["manual", "Manual"], ["daily", "Daily"], ["observation", "Operational event"]];
+  const conditions = [["always", "Always"], ["success", "Previous step succeeded"], ["failure", "Previous step failed"]];
+  desk.innerHTML = `<h2>Workflow builder</h2><label>Name<input id="workflowName" maxlength="120" value="Fleet review"></label>
+    <div class="split"><label>Trigger<select id="trigger">${triggers.map(([id, label]) => opt(id, label)).join("")}</select></label>
+    <label>Schedule time (Asia/Karachi)<input type="time" id="clock" value="09:00"></label>
+    <label>Operational event<select id="workflowEvent">${choices(initial.events)}</select></label>
+    <label>Specialist review<select id="template">${choices(ids)}</select></label>
+    <label>Condition<select id="condition">${conditions.map(([id, label]) => opt(id, label)).join("")}</select></label>
+    <label>Depends on<select id="dependency">${opt(0, "Trigger")}</select></label>
+    <label>Retries<input id="retries" type="number" min="0" max="2" value="0"></label></div>
+    <div class="bar">${btn("append", "Add review task")}${btn("gate", "Add approval")}${btn("undo", "Undo")}</div>
+    <div id="graph" class="bar"></div><p id="dry" role="status"></p>${btn("validate", "Validate & preview")}${btn("draft", "Save draft")}
+    <h2>Saved workflows</h2><p id="workflowStatus" role="status"></p>
+    <label>Observation for manual runs<select id="workflowEvidence"><option value="">No observation selected</option></select></label>
+    <div id="versions"></div><h2>Recent runs</h2><div id="workflowRuns"></div>
+    <details><summary>Assessment schedule previews</summary><label>Catalog task<select id="dailyTemplate">${tasks.map((t, i) => opt(i, t.agent + " · " + t.task)).join("")}</select></label>
+    <label>Assessment preview time<input type="time" id="dailyClock"></label>${btn("schedule", "Save daily preview")}<p id="scheduled" role="status"></p></details>`;
+  // The existing preview is also available without opening the rest of the draft.
+  el("scheduled").parentElement.open = true;
   const steps = [];
+  let model = initial;
   function draw() {
-    el("graph").innerHTML = steps
-      .map(
-        (s, i) =>
-          `<div class="step"><b>${i + 1} · ${esc(s.task)}</b><p>${esc(s.from || "Trigger")} → ${esc(s.condition)} · ${s.retries} retries · ${esc(s.fault)}</p></div>`,
-      )
-      .join("");
-    el("dependency").innerHTML =
-      opt(0, "Trigger") +
-      steps.map((s, i) => opt(i + 1, "Step " + (i + 1))).join("");
+    el("graph").innerHTML = steps.map((step, i) => `<div class="step"><b>${i + 1} · ${step.kind === "approval" ? "Owner approval" : esc(step.agent) + " review"}</b>
+      <p>${step.dependsOn === null ? "Trigger" : "Step " + (step.dependsOn + 1)} · ${esc(conditions.find(c => c[0] === step.condition)[1])} · ${step.retries} retries</p></div>`).join("");
+    el("dependency").innerHTML = opt(0, "Trigger") + steps.map((_, i) => opt(i + 1, "Step " + (i + 1))).join("");
     el("dependency").value = steps.length;
     el("dry").textContent = "";
   }
-  function add(gate) {
-    const from = +el("dependency").value,
-      retries = +el("retries").value,
-      condition = el("condition").value;
-    if (
-      !Number.isInteger(retries) ||
-      retries < 0 ||
-      retries > 3 ||
-      (!from && condition !== "Always") ||
-      steps.length >= 15
-    )
-      throw Error(
-        "Use 0–3 retries, at most 15 nodes and a preceding step for conditions.",
-      );
-    steps.push({
-      task: gate ? "Owner approval" : el("template").selectedOptions[0].text,
-      condition,
-      from,
-      retries: gate ? 0 : retries,
-      fault: el("fault").value,
-    });
+  function add(kind) {
+    const parent = Number(el("dependency").value);
+    const retries = kind === "approval" ? 0 : Number(el("retries").value);
+    const condition = el("condition").value;
+    if (!Number.isInteger(retries) || retries < 0 || retries > 2 || (!parent && condition !== "always") || steps.length >= 8)
+      throw Error("Use 0–2 retries, at most eight steps and an earlier dependency for conditions.");
+    steps.push({ kind, agent: kind === "review" ? el("template").value : undefined,
+      dependsOn: parent ? parent - 1 : null, condition, retries });
     draw();
   }
-  el("append").onclick = async () => add(false);
-  el("gate").onclick = async () => add(true);
-  el("undo").onclick = () => {
-    steps.pop();
-    draw();
+  el("append").onclick = async () => add("review");
+  el("gate").onclick = async () => add("approval");
+  el("undo").onclick = () => { steps.pop(); draw(); };
+  const definition = () => ({ name: el("workflowName").value, trigger: el("trigger").value,
+    time: el("clock").value, event: el("workflowEvent").value, steps });
+  el("validate").onclick = async () => {
+    const p = await post(endpoint, { definition: definition(), dryRun: true });
+    el("dry").textContent = "Dry run only · " + p.definition.steps.length + " validated steps.";
   };
-  function preview() {
-    if (
-      !steps.length ||
-      !el("clock").value ||
-      !steps.some((s) => s.task !== "Owner approval")
-    )
-      throw Error("Choose a time and add an agent task.");
-    const text =
-      el("trigger").value +
-      (el("trigger").value === "Daily" ? " " + el("clock").value : "") +
-      " → " +
-      steps
-        .map(
-          (s, i) =>
-            i +
-            1 +
-            ". " +
-            s.task +
-            " after " +
-            (s.from || "trigger") +
-            " · " +
-            s.condition +
-            " · retries " +
-            s.retries +
-            " · " +
-            s.fault,
-        )
-        .join(" → ");
-    el("dry").textContent = "Dry run only · " + text;
-    return text;
-  }
-  el("validate").onclick = async () => preview();
   el("draft").onclick = async () => {
-    const text = preview();
-    await saveRecord(w, "Workflow draft", text);
-    if (desk.isConnected)
-      el("versions").insertAdjacentHTML("afterbegin", row("Saved draft", text));
+    await post(endpoint, { definition: definition() });
+    el("dry").textContent = "Draft saved.";
+    await reload();
   };
-  function showTiming() {
-    const t = tasks[el("template").value];
-    if (!t) return;
-    el("clock").value = t.time;
-    el("scheduled").textContent =
-      t.timeZone + " · " + t.permission + " · priority " + t.priority;
+  async function reload() {
+    model = await api(endpoint);
+    if (desk.isConnected) paint();
   }
-  el("template").onchange = showTiming;
+  function paint() {
+    const saved = el("versions");
+    const markup = model.workflows.map(v => `<div class="rowline"><span>${esc(v.name)} · ${esc(v.trigger)} · ${v.active ? "Active" : "Inactive"}</span>
+      <button class="ghost" type="button" data-workflow="${esc(v.id)}" data-action="${v.trigger === "manual" ? "run" : v.active ? "deactivate" : "activate"}"
+        ${!v.active && (!model.enabled || (w === "personal" && v.trigger !== "manual")) ? "disabled" : ""}>${v.trigger === "manual" ? "Run now" : v.active ? "Deactivate" : "Activate"}</button></div>`).join("") || "<p>No saved workflows.</p>";
+    if (saved.dataset.markup !== markup) { saved.dataset.markup = markup; saved.innerHTML = markup; }
+    fleetRuns(model, el("workflowRuns"), w, reload);
+  }
+  el("workflowStatus").textContent = model.enabled ? "Read-only Fleet review workflow worker is available." : "Workflow execution is disabled on this host.";
+  el("versions").onclick = async event => {
+    const button = event.target.closest("[data-workflow]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const action = button.dataset.action;
+      await post(endpoint + "/" + button.dataset.workflow, { action, requestId: crypto.randomUUID(),
+        evidenceId: el("workflowEvidence").value || undefined });
+      await reload();
+    } catch (error) { report(error); }
+    finally { button.disabled = false; }
+  };
+  const overview = await api("/api/fleet/" + w + "/messages");
+  if (!desk.isConnected) return;
+  el("workflowEvidence").insertAdjacentHTML("beforeend", overview.messages.filter(m => m.kind === "observation")
+    .map(m => opt(m.id, m.text.slice(0, 100))).join(""));
+  paint();
+  timer = setInterval(() => { if (!document.hidden && desk.isConnected) void reload().catch(report); }, 5000);
+  function showTiming() {
+    const t = tasks[el("dailyTemplate").value];
+    if (!t) return;
+    el("dailyClock").value = t.time;
+    el("scheduled").textContent = t.timeZone + " · " + t.permission + " · priority " + t.priority;
+  }
+  el("dailyTemplate").onchange = showTiming;
   showTiming();
   el("schedule").disabled = !tasks.length;
   el("schedule").onclick = async () => {
-    const t = tasks[el("template").value];
-    const time = el("clock").value;
+    const t = tasks[el("dailyTemplate").value], time = el("dailyClock").value;
     if (!time) throw Error("Choose a valid time.");
-    if (
-      !confirm(
-        "Save " +
-          t.task +
-          " at " +
-          time +
-          " " +
-          t.timeZone +
-          " for " +
-          rooms[w] +
-          "? Any armed lab schedule may use this time.",
-      )
-    )
-      return;
-    const result = await post(
-      base(w) + "/daily/" + encodeURIComponent(t.id),
-      {
-        time: el("clock").value,
-        timeZone: t.timeZone,
-        priority: t.priority,
-        notifyAfterFailures: t.notifyAfterFailures,
-        permission: "preview",
-      },
-      "PUT",
-    );
-    if (result.ok) {
-      t.time = time;
-      t.permission = "preview";
-    }
-    if (desk.isConnected && tasks[el("template").value] === t)
-      el("scheduled").textContent =
-        result.ok && result.active === false
-          ? "Preview saved · " + t.timeZone + " · lab activation unknown"
-          : "Unverified";
+    if (!confirm("Save the assessment preview at " + time + " " + t.timeZone + "?")) return;
+    await post(base(w) + "/daily/" + encodeURIComponent(t.id), { time, timeZone: t.timeZone, priority: t.priority,
+      notifyAfterFailures: t.notifyAfterFailures, permission: "preview" }, "PUT");
+    el("scheduled").textContent = "Preview saved · " + t.timeZone;
   };
 }
 function missionTools() {
   const section = document.createElement("section");
   section.className = "hq";
   app.querySelector("main").prepend(section);
-  section.innerHTML = `<h2>Mission control</h2><p>Owner planning · Commander opens missions. Pause and resume below affect the entire scheduler.</p><label>Objective<textarea maxlength="3000" id="objective"></textarea></label><div class="split"><label>Proposed lead<select id="lead">${choices(ids)}</select></label><label>Priority<select id="priority">${choices(["Normal", "High", "Urgent", "Low"])}</select></label></div><div class="bar">${btn("savePlan", "Save personal plan")}${btn("requestPlan", "Request Commander review")}<a href="#inbox">Approval checkpoints →</a></div><p id="planStatus" role="status"></p><div id="reports">Reading mission reports…</div>`;
+  section.innerHTML = `<h2>Mission control</h2><p>Owner planning · Commander opens missions. Pause and resume below affect the entire scheduler.</p><label>Objective<textarea maxlength="3000" id="objective"></textarea></label><div class="split"><label>Proposed lead<select id="lead">${choices(ids)}</select></label><label>Priority<select id="priority">${choices(["Normal", "High", "Urgent", "Low"])}</select></label></div><div class="bar">${btn("savePlan", "Save personal plan")}${btn("requestPlan", "Request Commander review")}<a href="#inbox">Approval checkpoints →</a></div><p id="planStatus" role="status"></p><div id="reports">Reading mission reports…</div><h2>Workspace workflow missions</h2><label>Workspace<select id="missionWorkspace">${roomOptions}</select></label><div id="missionRuns"></div>`;
   function plan() {
     const text = el("objective").value.trim();
     if (!text) throw Error("Enter an objective.");
@@ -679,6 +1259,14 @@ function missionTools() {
       ? "Instruction job " + r.id + " queued. Mission creation unverified."
       : "No acknowledgment";
   };
+  const runBox = el("missionRuns"), runScope = el("missionWorkspace");
+  async function refreshRuns() {
+    const w = runScope.value;
+    const data = await api("/api/fleet/" + w + "/workflows");
+    if (runBox.isConnected && runScope.value === w) fleetRuns(data, runBox, w, refreshRuns);
+  }
+  runScope.onchange = () => void refreshRuns().catch(report);
+  void refreshRuns().catch(report);
   const reports = el("reports"),
     refreshAssessment = assessmentPanel(section);
   async function update() {
@@ -726,181 +1314,101 @@ function missionTools() {
     if (!document.hidden) {
       update();
       refreshAssessment();
+      void refreshRuns().catch(report);
     }
   }, 5000);
 }
 function boardroom() {
-  shell(
-    pages.board,
-    pane(
-      "Commander · chair",
-      `<p>Text-only meeting. Invite agents to review the agenda one at a time. Queued instructions cannot be recalled here. Replies stay on agent dashboards.</p><label>Agenda<textarea maxlength="1800" id="agenda"></textarea></label><div class="bar">${ids.map((id) => `<label><input type="checkbox" data-member="${id}" ${id === "commander" ? "checked disabled" : ""}><svg width="24" height="24" viewBox="-38 -38 76 76" stroke="${agentPalette[id]}" stroke-width="4" fill="none"><path d="${glyphs[id]}"/></svg>${id}</label>`).join("")}</div><div class="bar">${btn("begin", "Open meeting")}${btn("nextSpeaker", "Invite next")}${btn("interrupt", "Interrupt")}</div><p id="speaker" role="status"></p><div id="minutes"></div><label>Record<select id="entry">${choices(["Owner", "Decision", "Action item", "Summary"])}</select></label><label>Text<textarea id="message" maxlength="1000"></textarea></label>${btn("record", "Add to transcript")}${btn("saveMeeting", "Save personal minutes")}`,
-    ),
-    "board",
-  );
-  const invitations = new Map();
-  el("minutes").insertAdjacentHTML(
-    "beforebegin",
-    '<div id="invites"></div><p id="boardAudio" role="status">Checking voice…</p>' +
-      btn("readAgenda", "Read agenda as Commander") +
-      '<audio id="boardPlayer"></audio>',
-  );
-  const player = el("boardPlayer"),
-    read = el("readAgenda"),
-    notice = el("boardAudio");
-  let audioGeneration = 0,
-    busy = false;
-  read.disabled = true;
-  function silence() {
-    audioGeneration++;
-    player.pause();
-    player.onended?.();
-    player.removeAttribute("src");
-    notice.textContent = "Playback stopped";
+  shell(pages.board, pane("Commander · chair", `
+    <div class="split"><label>Workspace<select id="boardWorkspace">${roomOptions}</select></label>
+    <label>Observation for review<select id="boardEvidence"><option value="">No observation selected</option></select></label></div>
+    <label>Agenda<textarea maxlength="1600" id="agenda"></textarea></label>
+    <fieldset><legend>Participants</legend><div class="bar">${ids.map(id => `<label>
+      <input type="checkbox" data-member="${id}" ${id === "commander" ? "checked disabled" : ""}> ${id}</label>`).join("")}</div></fieldset>
+    <div class="bar">${btn("begin", "Open meeting")}${btn("nextSpeaker", "Invite next")}${btn("interrupt", "Interrupt")}
+      <a href="#overview" id="boardPlayback">Fleet playback</a></div>
+    <p id="speaker" role="status">Choose an agenda and participants.</p><div id="minutes" class="fleet-conversation"></div>
+    <label>Record<select id="entry">${choices(["Owner", "Decision", "Action item", "Summary"])}</select></label>
+    <label>Text<textarea id="message" maxlength="1000"></textarea></label>
+    ${btn("record", "Add to transcript")}${btn("saveMeeting", "Save workspace minutes")}
+  `), "board");
+  const minutes = el("minutes"), speaker = el("speaker"), next = el("nextSpeaker");
+  const workspace = el("boardWorkspace"), evidence = el("boardEvidence");
+  let thread, agenda, pinnedEvidence, queue = [], paused = false, busy = false, last = [];
+  const endpoint = () => "/api/fleet/" + workspace.value + "/messages";
+  const requestIds = new Map();
+  const write = (target, text, kind, requestId = crypto.randomUUID()) => post(endpoint(), {
+    requestId, target, text, kind, thread, evidenceId: pinnedEvidence || evidence.value || undefined,
+  });
+  function updateNext() {
+    const waiting = last.some(m => m.kind === "instruction" && ["queued", "leased"].includes(m.delivery));
+    next.disabled = busy || paused || waiting || queue.length === 0;
+    if (thread && !paused && !busy) speaker.textContent = waiting ? "Waiting for the correlated specialist reply." :
+      queue.length ? "Next review · " + queue[0] : "All invited reviews resolved.";
   }
-  leave = silence;
-  read.onclick = async () => {
-    if (!agenda || paused || busy) return;
-    const ticket = ++audioGeneration;
-    busy = true;
-    read.disabled = true;
-    notice.textContent = "Preparing Commander audio…";
-    try {
-      const result = await post("/api/voice/speak", {
-        agent: "commander",
-        text: agenda,
-        mood: "professional",
-      });
-      if (ticket !== audioGeneration) return;
-      if (!result.spoken) {
-        notice.textContent = result.reason || "No speech available";
-        return;
-      }
-      for (const chunk of result.chunks) {
-        if (!chunk.wavBase64 || ticket !== audioGeneration) continue;
-        player.src = "data:audio/wav;base64," + chunk.wavBase64;
-        await new Promise((done, fail) => {
-          player.onplaying = () => {
-            notice.textContent =
-              chunk.kind === "speech"
-                ? "Speaking · Commander · agenda playback"
-                : "Pause";
-          };
-          player.onerror = () => fail(Error("Playback unavailable"));
-          player.onended = done;
-          player.play().catch(fail);
-        });
-      }
-      if (ticket === audioGeneration)
-        notice.textContent = "Agenda playback ended";
-    } finally {
-      busy = false;
-      read.disabled = paused;
-    }
-  };
-  const minutes = el("minutes"),
-    speaker = el("speaker"),
-    next = el("nextSpeaker");
-  let queue = [],
-    agenda = "",
-    log = [],
-    paused = false,
-    inviting = false;
-  const add = (who, text) => {
-    log.push(who + ": " + text);
-    minutes.insertAdjacentHTML("beforeend", row(who, text));
-  };
+  async function refresh() {
+    const w = workspace.value, current = thread;
+    const data = await api(endpoint() + (current ? "?thread=" + encodeURIComponent(current) : ""));
+    if (!minutes.isConnected || w !== workspace.value || thread !== current) return;
+    const selected = evidence.value;
+    if (!current) evidence.innerHTML = opt("", "No observation selected") + data.messages.filter(m => m.kind === "observation")
+      .map(m => opt(m.id, m.origin + " · " + m.text.slice(0, 92))).join("");
+    if ([...evidence.options].some(o => o.value === selected)) evidence.value = selected;
+    if (!thread) return;
+    last = data.messages.filter(m => m.thread === thread);
+    const markup = last.map(m => `<article class="fleet-message">
+      ${row(m.origin + " · " + m.kind + " · " + m.delivery, m.text)}
+      ${m.evidence.map(e => `<p class="sub">${esc(e.classification)} · ${esc(e.source)} · ${esc(e.at)} · ${esc(e.id)}</p>`).join("")}</article>`).join("");
+    if (minutes.dataset.markup !== markup) { minutes.innerHTML = markup; minutes.dataset.markup = markup; }
+    updateNext();
+  }
+  el("boardPlayback").onclick = () => { if (thread) fleetSelection = { workspace: workspace.value, thread }; };
+  workspace.onchange = () => void refresh().catch(report);
   next.disabled = true;
-  el("begin").onclick = () => {
+  el("begin").onclick = async () => {
     agenda = el("agenda").value.trim();
-    if (!agenda) {
-      speaker.textContent = "Enter an agenda.";
-      return;
-    }
-    queue = [...app.querySelectorAll("[data-member]:checked")].map(
-      (b) => b.dataset.member,
-    );
-    add("Agenda", agenda);
-    speaker.textContent = "Chair · Commander";
-    next.disabled = false;
+    if (!agenda) { speaker.textContent = "Enter an agenda."; return; }
+    pinnedEvidence = evidence.value;
     el("begin").disabled = true;
-    app
-      .querySelectorAll("[data-member],#agenda")
-      .forEach((b) => (b.disabled = true));
+    try {
+      const first = await write("commander", "Agenda · " + agenda, "decision");
+      thread = first.thread;
+      queue = [...app.querySelectorAll("[data-member]:checked")].map(b => b.dataset.member);
+      app.querySelectorAll("[data-member],#agenda,#boardWorkspace,#boardEvidence").forEach(b => { b.disabled = true; });
+      await refresh();
+    } catch (error) { pinnedEvidence = undefined; el("begin").disabled = false; report(error); }
   };
   next.onclick = async () => {
-    if (!queue.length) return;
-    const botId = queue[0];
-    if (!confirm("Queue agenda review for " + botId + "?")) return;
-    next.disabled = true;
-    inviting = true;
+    if (!queue.length || next.disabled) return;
+    busy = true; updateNext();
+    const agent = queue[0];
+    if (!requestIds.has(agent)) requestIds.set(agent, crypto.randomUUID());
     try {
-      const r = await post("/api/instruct", {
-        botId,
-        message:
-          (botId === "commander"
-            ? "Chair this discussion and propose decisions: "
-            : "Offer your specialist assessment: ") + agenda,
-      });
-      if (!r.id) throw Error("No job acknowledgment.");
-      invitations.set(r.id, botId);
-      add("Invitation · " + botId, "Job " + r.id + " queued");
+      const invitation = await write(agent, "Review the boardroom agenda and cited evidence.", undefined, requestIds.get(agent));
       queue.shift();
-      if (!paused)
-        speaker.textContent = queue.length
-          ? "Next · " + queue[0]
-          : "All invitations queued";
-    } finally {
-      inviting = false;
-      next.disabled = paused || !queue.length;
-    }
+      last.push(invitation);
+    } catch (error) { report(error); }
+    finally { busy = false; updateNext(); await refresh().catch(report); }
   };
-  el("interrupt").onclick = (e) => {
+  el("interrupt").onclick = e => {
     paused = !paused;
-    if (paused) silence();
-    next.disabled = inviting || paused || !queue.length;
     e.target.textContent = paused ? "Resume" : "Interrupt";
-    speaker.textContent = paused ? "Floor · Owner" : "Invitations resumed";
-    add("Owner", paused ? "Interrupted" : "Resumed");
+    speaker.textContent = paused ? "Owner has the floor. Existing read-only reviews may finish." : "Invitations resumed.";
+    updateNext();
   };
-  el("record").onclick = () => {
-    if (el("message").value.trim()) add(el("entry").value, el("message").value);
+  el("record").onclick = async () => {
+    if (!thread || !el("message").value.trim()) return;
+    await write("commander", el("entry").value + " · " + el("message").value.trim(), "decision");
     el("message").value = "";
+    await refresh();
   };
   el("saveMeeting").onclick = async () => {
-    await saveRecord("personal", "Boardroom minutes", log.join("\n"));
-    speaker.textContent = "Saved in personal memory";
+    if (!thread) return;
+    await saveRecord(workspace.value, "Boardroom minutes", last.map(m => m.origin + " · " + m.kind + " · " + m.text).join("\n").slice(0, 3900));
+    speaker.textContent = "Minutes saved in the meeting workspace.";
   };
-  async function activity() {
-    const v = await optional("/api/voice");
-    if (!minutes.isConnected) return;
-    const ready = !!v?.health?.commanderReferenceReady;
-    read.disabled = !ready || busy || paused || !agenda;
-    if (!busy && !paused)
-      notice.textContent = ready
-        ? "Commander reference detected · playback on request"
-        : "Text-only · Commander voice unavailable";
-    if (invitations.size) {
-      const board = await optional("/bots/scheduler/api/board");
-      if (!minutes.isConnected) return;
-      el("invites").innerHTML = [...invitations]
-        .map(([id, agent]) =>
-          row(
-            agent + " · job " + id,
-            board?.jobs.find((j) => j.id === id && j.botId === agent)?.status,
-          ),
-        )
-        .join("");
-    }
-    for (const b of app.querySelectorAll("[data-member]"))
-      b.parentElement.style.borderBottom = v?.health?.speaking?.includes(
-        b.dataset.member,
-      )
-        ? "2px solid #8bd9cc"
-        : "";
-  }
-  activity();
-  timer = setInterval(activity, 4000);
+  void refresh().catch(report);
+  timer = setInterval(() => { if (!document.hidden) void refresh().catch(report); }, 2500);
 }
 async function personalities(w, desk, reload) {
   const data = await api(base(w) + "/intelligence");

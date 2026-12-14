@@ -33,7 +33,7 @@ const svc = createBotService({
     const day = new Date().toISOString().slice(0, 10);
     return { today: deps.db.prepare(`SELECT COUNT(*) AS n FROM hits WHERE day = ?`).get(day) };
   },
-  runTask: run,
+  runTask: ctx => run(ctx, process.env.INDUS_FLEET_ANALYTICS_SITE),
 });
 
 ensure(svc.db);

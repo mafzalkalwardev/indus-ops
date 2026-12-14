@@ -40,5 +40,6 @@ export {
   resetVoiceRuntime,
   voiceFor,
 } from './voice/index';
-export type { Mood, SpeakResult, VoicePaths } from './voice/index';
+export { wavDurationMs } from './voice/index';
+export type { Mood, SpeakResult, VoicePaths, Synth, VoiceChunk } from './voice/index';
 export { consumeAssessmentNonce, planAssessment, assessmentTools, assessmentMac, validReading, type AssessmentTool, type Reading } from './assessment';

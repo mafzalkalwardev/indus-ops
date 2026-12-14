@@ -1,3 +1,4 @@
+import { fleetReviewWorker } from './fleet-review';
 import { serveAssessment } from './assessment';
 import { mkdirSync } from 'node:fs';
 import os from 'node:os';
@@ -532,6 +533,7 @@ export function createBotService(opts: BotOptions) {
 
   let server: ReturnType<Express['listen']> | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let fleetTimer: NodeJS.Timeout | null = null;
 
   async function announce() {
     const delivered = await deliverOutbox(db, env, opts.id, fetchImpl).catch((error: unknown) => {
@@ -588,6 +590,12 @@ export function createBotService(opts: BotOptions) {
         void announce();
         timer = setInterval(() => void announce(), 20_000);
         timer.unref?.();
+        const review = fleetReviewWorker(env, opts.id, fetchImpl);
+        if (review) {
+          void review();
+          fleetTimer = setInterval(() => void review(), 5000);
+          fleetTimer.unref?.();
+        }
       }
       const probe = setInterval(() => void llmHealth(llm()).then((next) => { health = next; }), 120_000);
       probe.unref?.();
@@ -595,6 +603,7 @@ export function createBotService(opts: BotOptions) {
     },
     async stop() {
       if (timer) clearInterval(timer);
+      if (fleetTimer) clearInterval(fleetTimer);
       if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
       db.close();
     },

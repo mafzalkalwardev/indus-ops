@@ -1,4 +1,43 @@
-# INDUS Finalization Order 001 handoff
+# INDUS finalization handoff
+
+## Finalization Order 002 · Fleet and Headquarters
+
+Branch `codex/final-fleet-headquarters` starts at the verified Order 001 head `2b09deee2bf9f686fcf6aee2f2010b40eaf5c0a1` and targets `codex/final-integration-rc`. The integration branch and draft #27 remain available for Order 003 and release review.
+
+### Contracts and migration
+
+| Surface | Contract |
+| --- | --- |
+| Fleet conversations | `indus-ops/src/fleet-conversations.ts` owns encrypted message bodies and evidence, workspace filters, monotonically increasing cursors, correlation and causation, retention, export, voice preferences, scoped goals and Commander briefings. Owner endpoints are under `/api/fleet` and inherit the hub session and CSRF check. The message ID denotes a recorded turn. The delivery state distinguishes queued, leased, delivered and undelivered turns. |
+| Agent reviews | Each authenticated worker claims a turn at `POST /api/internal/fleet/:agent/claim` and acknowledges it at `POST /api/internal/fleet/:agent/reply`. The hub checks the workspace, intended recipient and active lease before accepting a reply. Retries use 30, 60 and 120 second leases, at most three claims and a one-hour expiry. Expired and exhausted turns enter the undelivered state. Agent-originated replies require a leased turn. Automatic chains have at most three hops and apply global, workspace and actor budgets. |
+| Credentials | The hub may receive `INDUS_FLEET_AGENT_KEYS`, a JSON object mapping registered agent IDs to `{ "key": "<dedicated secret>", "workspaces": ["agency"] }`. Set the corresponding `INDUS_FLEET_AGENT_KEY` only on that agent service. Use distinct high-entropy keys of at least 32 characters. The existing shared fleet credential has no access to the new review channel. Keep keys with private service configuration. A missing enrollment appears as an unavailable channel. |
+| Journal and provenance | `INDUS_FLEET_EVENT_BINDINGS` can assign each allowlisted event name to one business workspace, for example `{"agency":["sites.down","lead.found","analytics.rollup"],"transports":["disk.high"]}`. The legacy `INDUS_EVENT_WORKSPACE` is a single-workspace fallback and can be restricted with `INDUS_FLEET_EVENT_SOURCES`. A new binding starts at the current journal cursor. Historical records lack workspace identity, so review assignments before changing a binding. Personal receives no automated business events. Analytics can publish a bounded daily aggregate for `INDUS_FLEET_ANALYTICS_SITE` using the actual matching site rows. Event provenance describes what the source reported. Sales, deployments, outreach and recovery need separate evidence. |
+| Workflow runs | `fleet-workflows.ts` validates dry runs and inactive definitions, and runs bounded read-only Fleet reviews after manual launch or explicit activation. It persists dependencies, approvals, retry state, timelines, outcomes and cancellation. Approved workflow gates permit the next internal review step. Mailforge drafts can enter the owner inbox and be reviewed or rejected. Neither mechanism invokes an external action. The original Commander missions and Scheduler approval controls remain available. |
+| Routines and schedules | `INDUS_FLEET_ROUTINES=1` and `INDUS_FLEET_WORKFLOWS=1` enable independent read-only workers when jobs are unheld. Owner activation is still required. Daily and weekly schedules use Asia/Karachi. A missed scheduled minute is skipped. Personal workflow runs require manual launch. Rehearse with held jobs except when exercising the isolated Fleet worker. |
+| Playback | Fleet and Voice Studio share browser WAV playback and NDJSON parsing. Fleet phase transitions are preparing, browser-confirmed speaking, and ended, interrupted or text fallback. One active Fleet lease is bound to the session and message. The waveform uses samples from the playing media element. Existing Voice Studio audition permissions are separate from Fleet voice preferences. |
+| Storage | All new tables initialize in the existing hub SQLite database. Keep the same `DATA_DIR`, owner key and role keys across restarts. Fleet message bodies and goals use a distinct key derived from the owner key. The four workspaces share one owner session and are separately scoped by record and agent enrollment. Older owner records and workspaces remain readable. |
+
+### Order 003 integration
+
+1. Keep the Fleet endpoint `POST /api/fleet/:workspace/speech/:id` as the authorization boundary. Retrieve only the approved message in the workspace. Use the registered agent voice ID. The browser starts its halo and reports `started` only after the audio element plays. Send heartbeats during playback and close the lease on `ended`, `interrupt`, logout, or a revoked preference.
+2. The existing flagged live worker now supports an internal exact-text operation via `liveSynth(LiveQueue)`. `INDUS_LIVE_VOICE=1` plus `INDUS_LIVE_EXACT_SYNTH=1` allows the shared service to request that operation. Configure the accepted model manifest, private reference material and existing voice asset probe paths together. It uses the same single-flight worker as the live lab and rejects output with a different voice ID. Keep the English exact-text route scoped to the registered reference and Kokoro assignments. Verify separately before adding native-language exact voices, recognition or replacement transports.
+3. Streaming returns a `lease` frame, audio `chunk` frames and a terminal `done` frame. The ordinary JSON response supports compatibility checks. The Fleet session retains the authorized transcript if synthesis or browser playback fails. Preserve worker request correlation, cancellation, declared voice identity and text-only fallback in the production adapter.
+4. Reconcile the production fullscreen source and live adapter privately after recovery. Verify native ARM64, actual Chatterbox and Kokoro output and interruption before accepting production playback. Keep the existing labs and automatic routines disabled pending review.
+
+### Verification and remaining gates
+
+The synthetic loopback rehearsal covers all 19 review identities, authenticated claims and replies, workspace separation, encrypted storage, restart and deduplication, bounded retry exhaustion, Monitor → DevOps → Commander, Leads → CRM → Mailforge → owner review, Analytics → Marketing → Commander, workflow review gates, and correlated Boardroom replies. The browser acceptance suite covers the existing 15 views at 1440, 820 and 390 pixels. The Fleet rehearsal exercises Ask First and Silent suppression, text fallback, the registered Commander voice ID, single browser playback lease, interruption and measured-sample playback with a labeled synthetic WAV fixture. Reproduce with Node 22 and Chromium using:
+
+```bash
+npm test
+npm run typecheck --workspaces --if-present
+bash scripts/check-hq-isolated.sh
+HQ_SCREENSHOTS=/private/synthetic-screens node --import tsx scripts/check-fleet-headquarters.mjs
+```
+
+The known production-source and ARM64 gates from Order 001 remain open. Specialist chat currently runs bounded evidence-based review rules. Unsupported topics produce an explicit unavailable state. Business providers, real customer or revenue data, deployed source, production schedules, native speech assets and screen-reader software are outside the synthetic rehearsal. The browser checks cover keyboard paths, labels and reduced-motion rendering. No production deployment or merge is part of this branch.
+
+## Finalization Order 001 handoff
 
 Integration branch `codex/final-integration-rc`, [draft PR #27](https://github.com/mafzalkalwardev/indus-ops/pull/27), targeting the verified Phase 1 branch. Executable checkpoint `8aba54131e952528e226e64e3a4aade44c7b7ab3`. The follow-up handoff commit changes documentation. Keep the PR in draft pending the production-source and native ARM64 checks.
 
