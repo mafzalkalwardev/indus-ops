@@ -22,7 +22,9 @@ python3 "$ROOT/deploy/release-tree.py" seal "$TREE" "$GOOD"
 
 set +e
 set -o pipefail
-tar -tzf "${GOOD}/install.tgz" | grep -q '^\./$'
+# Executors may inherit SIGPIPE as ignored. Recreate the original signal exit
+# explicitly so this regression exercises the same failure on either runner.
+env --default-signal=PIPE tar -tzf "${GOOD}/install.tgz" | grep -q '^\./$'
 pipe=$?
 set +o pipefail
 set -e
