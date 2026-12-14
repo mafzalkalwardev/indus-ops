@@ -9,7 +9,8 @@ import { openIntelligence, registry } from '@indus/engine';
 // by the engine, the key never leaves the hub, and models, bots and request
 // bodies cannot pick an agent's audience or grant themselves access.
 
-export const WORKSPACES = ['personal', 'agency', 'carrier-directory', 'transports'] as const;
+import { WORKSPACES as scopes } from './owner';
+export const WORKSPACES = scopes.map(scope => scope.id);
 export const SURVEY_CONSENT = 'independent-and-approved';
 
 type Deps = {
@@ -37,6 +38,7 @@ function clientError(error: unknown): { status: number; message: string } {
   const known: Record<string, number> = {
     'Invalid workspace or key': 404,
     'Unknown agent': 404,
+    'Unsupported survey audience': 404,
     'Unknown proposal': 404,
     'Unknown version': 400,
     'Invalid presentation settings': 400,
@@ -45,8 +47,8 @@ function clientError(error: unknown): { status: number; message: string } {
     'Stale proposal': 409,
     'Owner approval required': 400,
   };
-  if (message in known) return { status: known[message], message };
-  throw error;
+  if (Object.hasOwn(known, message)) return { status: known[message], message };
+  return { status: 500, message: 'Intelligence request failed.' };
 }
 
 export function registerIntelligence(app: express.Express, deps: Deps) {

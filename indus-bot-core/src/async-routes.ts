@@ -55,7 +55,7 @@ export function jsonErrors(service: string): ErrorRequestHandler {
       return;
     }
     const upstream = isUpstreamFailure(error);
-    console.error(`${service} ${req.method} ${req.path} failed:`, upstream ? String((error as Error).cause || (error as Error).message) : error);
+    console.error(service, req.method, upstream ? 'upstream unavailable' : 'request failed');
     res.status(upstream ? 502 : 500).json({
       error: upstream ? 'A fleet service did not answer. Try again once it is back.' : 'The request failed. Details are in the service log.',
     });

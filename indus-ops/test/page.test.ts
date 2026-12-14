@@ -24,5 +24,6 @@ it('keeps workspace records separate from voice and exposes unavailable recognit
   expect(script).toContain("tab('memory','Memory')");
   expect(script.split('async function voice()')[1]).not.toContain('/api/owner/memory');
   expect(html).toContain('disabled id="talk"');
-  expect(html).not.toContain('getUserMedia');
+  expect(html).toContain('Microphone check only');
+  expect(html).not.toContain('MediaRecorder');
 });
