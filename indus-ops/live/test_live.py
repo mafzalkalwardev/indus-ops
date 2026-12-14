@@ -21,7 +21,7 @@ def test_audio():
     buf = io.BytesIO()
     with wave.open(buf,'wb') as f:
         f.setparams((1,2,16000,0,'NONE',''))
-        f.writeframes(bytes(3200))
+        f.writeframes(b'\0\x10'*1600)
     return buf.getvalue()
 
 
@@ -50,11 +50,11 @@ class Lab(unittest.TestCase):
         self.assertEqual(list(spans('جی','sd'))[0][0],'sd')
         self.assertEqual(list(spans('नमस्ते'))[0][0],'unsupported')
 
-    def test_scripted_fallback(self):
+    def test_missing_model_is_text_only(self):
         with patch.object(rt,'manifest',return_value={}):
             out = self.run_job()
-            self.assertEqual(out[1]['mode'],'scripted')
-            self.assertEqual(out[-1]['model'],'nicole-v2')
+            self.assertEqual(out[-1]['model'],'llm')
+            self.assertEqual([e['type'] for e in out], ['owner','unavailable'])
             self.assertFalse(any(e['type']=='audio' for e in out))
             self.assertEqual(self.run_job(pcm='AAAA')[0]['model'],'asr')
 
@@ -64,13 +64,46 @@ class Lab(unittest.TestCase):
             yield 'Good morning. '
             self.assertEqual(seen,['afzal-v2'])
             yield 'How can I help?'
-        def fake(lang,text,voice):
+        def fake(lang,text,voice,speed,variant):
             seen.append(voice)
             return test_audio(),voice
-        with patch.object(rt,'manifest',return_value={'afzal-v2':{},'llm':{}}), patch.object(rt,'reply',tokens), patch.object(rt,'synth',fake):
+        with patch.object(rt,'manifest',return_value={'afzal-v2':{},'llm':{},'nano':{}}), patch.object(rt,'reply',tokens), patch.object(rt,'synth',fake):
             out = self.run_job(agent='commander',text='client incident',style='sarcasm')
         self.assertEqual(len([e for e in out if e['type']=='audio']),2)
         self.assertEqual(next(e['style'] for e in out if e['type']=='sentence'),'professional')
+
+    def test_reference_styles_and_language_identity(self):
+        from worker import audio
+        segment = dict(agent='commander', voice='afzal-v2', language='en',
+                       text='Oh, good.', variant='calm', speed=1.10, gapMs=120)
+        with patch.object(rt,'manifest',return_value={'afzal-v2':{},'nano':{},'ur':{}}):
+            self.assertEqual(audio(segment)['model'],'afzal-v2-calm')
+            self.assertEqual(audio({**segment,'language':'ur','text':'آپ کیسے ہیں؟'})['type'],'unavailable')
+            self.assertEqual(audio({**segment,'variant':'natural','text':'aap kaise hain'})['type'],'unavailable')
+        with patch.object(rt,'manifest',return_value={'afzal-v2-calm':{},'nano':{}}), \
+                patch.object(rt,'synth',return_value=(test_audio(),'afzal-v2')) as synth:
+            self.assertEqual(audio(segment)['variant'],'calm')
+            synth.assert_called_once_with('en','Oh, good.','afzal-v2',1.10,'calm')
+
+    def test_ollama_stream_is_loopback_and_bounded(self):
+        from unittest.mock import MagicMock
+        response = MagicMock()
+        response.status = 200
+        response.__enter__.return_value = response
+        response.readline.side_effect = [
+            b'{"message":{"content":"Hello."},"done":false}\n',
+            b'{"done":true}\n',
+        ]
+        with patch.object(rt,'ollama_model',return_value='qwen2.5:3b'), \
+                patch.object(rt.http.client,'HTTPConnection') as connect:
+            conn = connect.return_value
+            conn.getresponse.return_value = response
+            self.assertEqual(list(rt.ollama_reply([{'role':'user','content':'Hello'}])),['Hello.',''])
+            connect.assert_called_once_with('127.0.0.1',11434,timeout=30)
+            args = conn.request.call_args.args
+            self.assertEqual(args[:2],('POST','/api/chat'))
+            self.assertEqual(json.loads(args[2])['options']['num_predict'],160)
+            conn.close.assert_called_once()
 
     def test_wake(self):
         with patch.object(rt,'manifest',return_value={'asr':{}}),patch.object(rt,'transcribe',return_value=('Not now','en')):
@@ -134,7 +167,7 @@ class Lab(unittest.TestCase):
             path.mkdir()
             data = path/'file'
             data.write_text('x')
-            spec = {'path':'asset','revision':'1','files':{'file':hashlib.sha256(b'x').hexdigest()}}
+            spec = {'path':'asset','revision':'1','license':'test fixture','files':{'file':hashlib.sha256(b'x').hexdigest()}}
             with patch.object(rt,'manifest',return_value={'test':spec}):
                 self.assertEqual(rt.asset('test'),path)
                 rt.asset.cache_clear()

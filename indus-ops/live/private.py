@@ -1,6 +1,8 @@
 """Local encrypted reference import and configuration snapshots, never through HTTP."""
 import argparse
 import json
+import io
+import wave
 import os
 from pathlib import Path
 from runtime import vault
@@ -23,8 +25,12 @@ def transfer(mode, source, dest, key):
         json.loads(result[7:])
         write_new(dest,result[7:])
     else:
-        if mode=='reference' and not (data[:4]==b'RIFF' and data[8:12]==b'WAVE'):
-            raise ValueError('Expected WAV')
+        if mode == 'reference':
+            with wave.open(io.BytesIO(data)) as wav:
+                if not 0 < wav.getnframes() <= wav.getframerate()*120:
+                    raise ValueError('Expected an approved WAV up to two minutes')
+                if len(wav.readframes(wav.getnframes())) != wav.getnframes()*wav.getsampwidth()*wav.getnchannels():
+                    raise ValueError('Truncated WAV')
         write_new(dest,vault(data,key,True))
 
 

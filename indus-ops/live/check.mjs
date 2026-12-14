@@ -58,7 +58,9 @@ try {
   const expression = {schema:'indus.expression.v1',tone:'playful',intensity:90,breathing:80,voiceId:'af_nicole'};
   const hint = {agent:'support',text:'Hello',expression};
   const answer = await api.post(url,{headers,data:hint});
-  assert.match(await answer.text(),/"style":"humour"/);
+  const unavailable = await answer.text();
+  assert.match(unavailable,/"model":"llm"/);
+  assert(!/scripted|I’m listening/.test(unavailable));
   assert.equal((await api.post(url,{headers,data:{...hint,agent:'commander'}})).status(),400);
   assert.equal((await api.post(url,{headers,data:{pcm:'QQ=='}})).status(),400);
   const db = new Database(join(tmp,'hub.sqlite'));
@@ -72,18 +74,30 @@ try {
   assert(!/fabricated|private result/.test(report));
   assert.match(report,/Verified steps completed: 1/);
   assert.match(report,/"missing":\["seo"\]/);
+  const round = report.trim().split('\n').map(line=>JSON.parse(line)).find(e=>e.type==='approval');
+  assert(round.id);
+  assert.equal((await api.post(url+'/playback',{headers,data:{id:round.id,outcome:'played'}})).status(),409);
+  assert.equal((await api.post(url+'/playback',{headers,data:{id:round.id,outcome:'text-only'}})).status(),200);
+  const fleet = await (await api.get(url+'/fleet/1')).json();
+  assert.equal(fleet.speakers[0].agent,'monitor');
+  assert.equal(fleet.recent[0].state,'text-only');
   page.on('pageerror',error=>console.error(error.message));
   await page.goto(url+'/lab.html');
   await page.waitForFunction(()=>document.querySelector('#agent').options.length>2);
   await page.fill('#text','Hello');
   await page.press('#text','Enter');
   await page.waitForFunction(()=>document.querySelector('#log').textContent.includes('unavailable'));
-  await page.click('#listen');
+  assert.equal(await page.locator('#listen').isDisabled(),true);
+  await page.click('#grant');
+  const micButton = page.locator('#listen');
+  await page.waitForFunction(()=>!document.querySelector('#listen').disabled);
+  await micButton.focus();
+  await page.keyboard.down('Space');
   await page.waitForFunction(()=>document.querySelector('#mic').textContent.endsWith(' on'));
   await page.waitForFunction(()=>
     document.querySelector('#log').textContent.includes('endpoint'),null,{timeout:8000});
-  assert.equal(await page.textContent('#mic'),'Microphone on');
-  await page.click('#mute');
+  await page.keyboard.up('Space');
+  await page.waitForFunction(()=>document.querySelector('#mic').textContent.endsWith(' off'));
   assert.equal(await page.textContent('#mic'),'Microphone off');
   const timings = [];
   for(let i=0;i<20;i++) {
@@ -95,7 +109,7 @@ try {
     timings.push(performance.now()-start);
   }
   timings.sort((a,b)=>a-b);
-  console.log('20 warm scripted HTTP turns (ms)', {p50:timings[9],p95:timings[18]});
+  console.log('20 warm missing-model HTTP turns (ms)', {p50:timings[9],p95:timings[18]});
   const metrics = await page.evaluate(async () => {
     const {LiveSession} = await import('./client.mjs');
     const events = [];
@@ -109,8 +123,8 @@ try {
     for(let i=0;i<1600;i++) view.setInt16(44+i*2,2000*Math.sin(i/6),true);
     const audio = {wav:btoa(String.fromCharCode(...data)),gapMs:40};
     for(let i=0;i<12;i++) {
-      await session.play(audio,session.epoch,performance.now(),1);
-      const stale = session.play(audio,session.epoch,performance.now(),1);
+      await session.play(audio,session.epoch,performance.now());
+      const stale = session.play(audio,session.epoch,performance.now());
       session.interrupt();
       await stale;
       if(session.sources.size) throw Error('stale playback');

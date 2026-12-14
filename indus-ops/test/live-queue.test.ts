@@ -10,6 +10,7 @@ it('rejects stale worker frames, restarts and isolates cancelled turns', async (
   const worker = join(dir,'fixture');
   writeFileSync(worker, `#!/usr/bin/env python3
 import sys,json
+print(json.dumps(dict(type="ready",engine=sys.argv[-2])),flush=True)
 for line in sys.stdin:
     job = json.loads(line)
     key = 'stale' if job['text']=='failed' else job['requestId']
@@ -29,6 +30,7 @@ for line in sys.stdin:
     await turn('next');
     expect(events).toEqual([{type:'error',reason:'WorkerUnavailable'}, {type:'done'}]);
   } finally {
+    queue.close();
     vi.unstubAllEnvs();
     rmSync(dir, {recursive:true, force:true});
   }
@@ -39,6 +41,7 @@ it('waits for a cancelled worker to exit before starting the next turn', async (
   const worker = join(dir, 'fixture');
   writeFileSync(worker, `#!/usr/bin/env python3
 import json, sys
+print(json.dumps(dict(type="ready",engine=sys.argv[-2])),flush=True)
 for line in sys.stdin:
     job = json.loads(line)
     print(json.dumps(dict(type='done', requestId=job['requestId'])), flush=True)
@@ -72,7 +75,44 @@ for line in sys.stdin:
     kill.mockRestore();
     spawn.mockRestore();
     child?.kill('SIGKILL');
+    queue.close();
     vi.unstubAllEnvs();
     rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+it('bounds the waiting queue, suppresses timed out frames and rejects jobs after shutdown', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'test-live-limit-'));
+  const worker = join(dir, 'fixture');
+  writeFileSync(worker, `#!/usr/bin/env python3
+import json, sys, time
+print(json.dumps(dict(type="ready",engine=sys.argv[-2])),flush=True)
+for line in sys.stdin:
+    job = json.loads(line)
+    if job.get("slow"):
+        time.sleep(2)
+    print(json.dumps(dict(type="done", requestId=job['requestId'])), flush=True)
+`, {mode:0o700});
+  vi.stubEnv('INDUS_LIVE_PYTHON',worker);
+  const queue = new LiveQueue(10,'conversation',250);
+  const seen = vi.fn();
+  const deferred = vi.fn();
+  const job = {input:{slow:true}, priority:0, emit:seen, finish:deferred};
+  const next = () => new Promise<void>(resolve => {
+    expect(queue.add({...job,input:{},emit:()=>{},finish:resolve})).toBe(true);
+  });
+  try {
+    expect(queue.add(job)).toBe(true);
+    const queued = [next(),next(),next(),next()];
+    expect(queue.add({...job})).toBe(false);
+    await Promise.all(queued);
+    expect(seen.mock.calls.map(call=>call[0])).toEqual([{type:'error',reason:'WorkerUnavailable'}]);
+    expect(deferred).toHaveBeenCalledOnce();
+    queue.close();
+    expect(queue.add(job)).toBe(false);
+  } finally {
+    queue.close();
+    vi.unstubAllEnvs();
+    rmSync(dir,{recursive:true,force:true});
   }
 });
