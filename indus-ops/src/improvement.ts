@@ -26,7 +26,8 @@ export function proposeImprovement(workspace: string, name: string, failures: nu
 export function prepareReview(proposal: ReturnType<typeof proposeImprovement>) {
   const { tool, title, recommendation } = proposal;
   const spec = assessmentTools.find((t) => t.name === tool)!;
-  const source = `import { expect, it } from 'vitest';
+  const source = `import { it } from 'node:test';
+import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { catalogFor } from '@indus/bot-core';
 import { Assessments } from '../src/assessments';
@@ -40,10 +41,10 @@ it('rejects invalid evidence and deduplicates ${tool} delivery', async () => {
   saveTasks(db, '${spec.agent}', catalogFor('${spec.agent}'));
   const submit = () => engine.create('fixture', [scope], 3, 'review', ['${tool}']);
   const id = submit();
-  expect(submit()).toBe(id);
+  assert.equal(submit(), id);
   await engine.run();
-  expect(engine.report(id)?.summary.observed).toBe(0);
-  expect(engine.report(id)?.tasks[0].attempts).toBe(1);
+  assert.equal(engine.report(id)?.summary.observed, 0);
+  assert.equal(engine.report(id)?.tasks[0].attempts, 1);
   db.close();
 });
 `;
@@ -56,6 +57,6 @@ it('rejects invalid evidence and deduplicates ${tool} delivery', async () => {
       branch: 'review/reader-' + tool,
       body: 'Exercise rejected evidence and duplicate delivery with synthetic data. No permission or deployment changes.',
     },
-    regression: { path: 'indus-ops/test/review-' + tool + '.test.ts', source },
+    regression: { path: 'indus-ops/test/review-' + tool + '.check.ts', source },
   };
 }

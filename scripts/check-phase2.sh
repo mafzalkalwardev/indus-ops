@@ -18,6 +18,7 @@ import { prepareReview, proposeImprovement } from './indus-ops/src/improvement.t
 const { regression } = prepareReview(proposeImprovement('agency','clients',3));
 writeFileSync(regression.path,regression.source,{flag:'wx'});
 JS
+node --import tsx --test indus-ops/test/review-clients.check.ts
 npm test
 npm run typecheck --workspaces --if-present
 node_modules/.bin/tsc -p indus-ops

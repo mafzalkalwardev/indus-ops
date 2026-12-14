@@ -233,7 +233,7 @@ it('generates review artifacts only for a supported tool, without including inci
   const proposal = proposeImprovement('transports', 'clients', 4);
   const artifacts = prepareReview(proposal);
   expect(artifacts.published).toBe(false);
-  expect(artifacts.regression.path).toBe('indus-ops/test/review-clients.test.ts');
+  expect(artifacts.regression.path).toBe('indus-ops/test/review-clients.check.ts');
   expect(JSON.stringify(artifacts)).not.toContain('transports');
   expect(() => proposeImprovement('transports', '../file', 3)).toThrow();
 });
