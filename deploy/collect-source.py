@@ -8,7 +8,9 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import stat
+import subprocess
 import tarfile
 import tempfile
 
@@ -16,6 +18,19 @@ FILES = ('index.ts', 'page.ts', 'voice-routes.ts', 'local-synth.ts',
          'kokoro-worker.py', 'headquarters.css', 'headquarters.js')
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 LIMIT = 2 * 1024 * 1024
+
+
+def git_revision(root):
+    try:
+        result = subprocess.run(
+            ['git', '--no-optional-locks', '-C', str(root), 'rev-parse', '--verify', 'HEAD'],
+            env={'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'},
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    revision = result.stdout.strip()
+    return revision.decode('ascii') if re.fullmatch(rb'[0-9a-f]{40}|[0-9a-f]{64}', revision) else None
 
 
 def source(directory, name):
@@ -62,16 +77,26 @@ def collect(root, output):
     if not {'index.ts','page.ts'} <= files.keys():
         raise ValueError('Incomplete install')
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    with tempfile.NamedTemporaryFile(dir=output, prefix='indus-'+stamp+'-', suffix='.tar.gz',
-                                     delete=False) as dest:
-        with tarfile.open(fileobj=dest, mode='w:gz') as tar:
-            members = {'indus-ops/src/'+k:v for k,v in files.items()}
-            members['permissions.json'] = json.dumps(manifest).encode()
-            for name, data in members.items():
-                header = tarfile.TarInfo(name)
-                header.mode, header.size = 0o600, len(data)
-                tar.addfile(header, io.BytesIO(data))
-    return dict(archive=Path(dest.name).name, gitPresent=git_present,
+    revision = git_revision(root) if git_present else None
+    dest = tempfile.NamedTemporaryFile(dir=output, prefix='indus-'+stamp+'-', suffix='.tar.gz',
+                                       delete=False)
+    try:
+        with dest:
+            with tarfile.open(fileobj=dest, mode='w:gz') as tar:
+                members = {'indus-ops/src/'+k:v for k,v in files.items()}
+                members['permissions.json'] = json.dumps(manifest).encode()
+                members['source-revision.json'] = json.dumps(dict(gitPresent=git_present,
+                                                                  gitHead=revision)).encode()
+                for name, data in members.items():
+                    header = tarfile.TarInfo(name)
+                    header.mode, header.size = 0o600, len(data)
+                    tar.addfile(header, io.BytesIO(data))
+            dest.flush()
+            os.fsync(dest.fileno())
+    except (OSError, tarfile.TarError):
+        Path(dest.name).unlink(missing_ok=True)
+        raise
+    return dict(archive=Path(dest.name).name, gitPresent=git_present, gitHead=revision,
                 files={k:v and v['sha256'] for k,v in manifest.items()})
 
 

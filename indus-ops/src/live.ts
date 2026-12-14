@@ -38,6 +38,7 @@ function presentation(body: Record<string, any>, agent: string) {
 // Single-flight process. A cancelled inference must never write to its successor.
 export class LiveQueue {
   private child?: ChildProcessWithoutNullStreams;
+  private retiring?: ChildProcessWithoutNullStreams;
   private active?: Job;
   private requestId = "";
   private pending: Job[] = [];
@@ -63,7 +64,16 @@ export class LiveQueue {
     clearTimeout(this.timer);
     const old = this.child;
     this.child = undefined;
-    old?.kill('SIGKILL');
+    if (!old) return;
+    this.retiring = old;
+    const retired = () => {
+      if (this.retiring !== old) return;
+      this.retiring = undefined;
+      this.run();
+    };
+    old.once('exit', retired);
+    old.once('close', retired); // A failed spawn can close without emitting exit.
+    old.kill('SIGKILL');
   }
   private fail(child: ChildProcessWithoutNullStreams) {
     if (child !== this.child) return;
@@ -75,11 +85,11 @@ export class LiveQueue {
     this.run();
   }
   private run() {
-    if (this.active) return;
+    if (this.active || this.retiring) return;
     clearTimeout(this.timer);
     const job = this.pending.shift();
     if (!job) {
-      this.timer = setTimeout(() => this.unload(), this.idleMs).unref();
+      if (this.child) this.timer = setTimeout(() => this.unload(), this.idleMs).unref();
       return;
     }
     this.active = job;
