@@ -1167,8 +1167,14 @@ async function workflow(w, desk) {
   const definition = () => ({ name: el("workflowName").value, trigger: el("trigger").value,
     time: el("clock").value, event: el("workflowEvent").value, steps });
   el("validate").onclick = async () => {
-    const p = await post(endpoint, { definition: definition(), dryRun: true });
-    el("dry").textContent = "Dry run only · " + p.definition.steps.length + " validated steps.";
+    const status = el("dry");
+    status.textContent = "Validating workflow…";
+    try {
+      const p = await post(endpoint, { definition: definition(), dryRun: true });
+      status.textContent = "Dry run only · " + p.definition.steps.length + " validated steps.";
+    } catch (error) {
+      status.textContent = error.message;
+    }
   };
   el("draft").onclick = async () => {
     await post(endpoint, { definition: definition() });
