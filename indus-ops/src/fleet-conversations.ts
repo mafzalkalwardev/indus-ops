@@ -284,7 +284,8 @@ export function registerFleetConversations(app: Express, db: Sqlite, ownerKey: B
       signal('TaskStarted', id, m.id, now);
       const { text, evidence } = content(m);
       return { id: m.id, lease, workspace: m.workspace, purpose: m.kind,
-        // Observations contain a bounded journal summary. Owner text stays in the hub.
+        // The credential, assigned recipient and workspace were checked before disclosing text.
+        instruction: m.origin === 'owner' ? text : null,
         observation: m.origin === 'owner' ? null : text, evidence, priority: m.priority, correlationId: m.thread };
     }).immediate();
     res.json({ turn });

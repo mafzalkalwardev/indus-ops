@@ -87,6 +87,9 @@ try {
     const found = (await messages("carrier-directory")).find(m => m.cause === open.id && m.origin === id);
     assert.equal(found?.kind, "unavailable", id + " should report its missing scoped reader");
   }
+  const inquiry = await record("reports", { text: "What can you review?" });
+  await worker("reports")();
+  assert((await messages()).some(m => m.cause === inquiry.id && m.origin === "reports" && m.text.includes("digest (external)")));
   const transport = await record("commander", { text: "Synthetic transport private goal" }, "transports");
   assert.equal(transport.delivery, "dead");
   assert(!(await messages()).some(m => m.id === transport.id));
@@ -266,6 +269,7 @@ for line in sys.stdin:
     assert(reply.ok(), "Boardroom invitation failed: " + JSON.stringify(body));
     invitation = body;
     assert.equal(invitation.kind, "instruction");
+    assert(invitation.text.includes("Synthetic availability review"));
     assert(invitation.evidence.some(e => e.source === "monitor:sites.down"), "Boardroom invitation must inherit the cited observation");
   } catch (error) {
     console.error("Boardroom status", await page.locator("#speaker").innerText(), await page.locator("#failure").innerText());

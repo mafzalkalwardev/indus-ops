@@ -6,6 +6,7 @@ type Turn = {
   workspace: string;
   purpose: string;
   observation: string | null;
+  instruction: string | null;
   priority: number;
   evidence: { source: string; classification: 'observed' | 'synthetic' }[];
 };
@@ -36,6 +37,12 @@ const guidance: Record<string, Record<string, string>> = {
 };
 
 export function reviewFleetTurn(agent: string, turn: Turn) {
+  const tasks = catalogFor(agent);
+  if (turn.instruction && /^(?:list (?:your )?capabilities|what can you review)\??[.!]?$/i.test(turn.instruction.trim())) {
+    return { kind: 'suggestion', text: 'Registered capabilities for ' + agent + ': ' +
+      tasks.map(task => task.task + ' (' + task.risk + ')').join(', ') +
+      '. This channel can review scoped evidence and describe these capabilities.' };
+  }
   const source = turn.evidence[0]?.source;
   const suggestion = source && guidance[agent]?.[source];
   const synthetic = turn.evidence.some(e => e.classification === 'synthetic');
@@ -43,7 +50,7 @@ export function reviewFleetTurn(agent: string, turn: Turn) {
     kind: agent === 'mailforge' ? 'draft' : 'suggestion',
     text: (synthetic ? 'Synthetic fixture. ' : '') + suggestion,
   };
-  const capabilities = catalogFor(agent).map(task => task.task).join(', ');
+  const capabilities = tasks.map(task => task.task).join(', ');
   return { kind: 'unavailable', text: 'Review received by ' + agent + '. ' +
     'No scoped evidence reader was available for this turn. Registered capabilities: ' + capabilities + '.' };
 }

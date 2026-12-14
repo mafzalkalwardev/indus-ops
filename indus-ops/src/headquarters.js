@@ -1390,7 +1390,7 @@ function boardroom() {
     const agent = queue[0];
     if (!requestIds.has(agent)) requestIds.set(agent, crypto.randomUUID());
     try {
-      const invitation = await write(agent, "Review the boardroom agenda and cited evidence.", undefined, requestIds.get(agent));
+      const invitation = await write(agent, ("Review the cited evidence for this agenda · " + agenda).slice(0, 1600), undefined, requestIds.get(agent));
       queue.shift();
       last.push(invitation);
     } catch (error) { report(error); }
