@@ -1,7 +1,8 @@
 import type { Express, RequestHandler } from 'express';
 import type Database from 'better-sqlite3';
 import { Assessments, objective, subscriptions } from './assessments';
-import { configuredReaders } from './readers';
+import { signedSummary } from './assessment-summary';
+import { commanderPlan, configuredReaders } from './readers';
 import { WORKSPACES } from './owner';
 import { dailyPlan } from './daily';
 import { writeAudit } from './orchestration';
@@ -29,7 +30,7 @@ export function scheduleTick(db: Sqlite, engine: Assessments, now: Date) {
   }
 }
 
-export function registerAssessments(app: Express, db: Sqlite, user: RequestHandler, env: NodeJS.ProcessEnv) {
+export function registerAssessments(app: Express, db: Sqlite, user: RequestHandler, env: NodeJS.ProcessEnv, ownerKey: Buffer) {
   const engine = new Assessments(db, configuredReaders(db, env));
   db.exec('CREATE TABLE IF NOT EXISTS assessment_schedules(workspace TEXT,template TEXT,PRIMARY KEY(workspace,template))');
   const lab = env.INDUS_PHASE2_LAB === '1' && env.NODE_ENV !== 'production' && env.INDUS_HOLD_JOBS !== '1';
@@ -42,11 +43,20 @@ export function registerAssessments(app: Express, db: Sqlite, user: RequestHandl
     if (!report) return res.sendStatus(404);
     res.json(report);
   });
-  app.post('/api/v2/assessments', (req,res) => {
+  app.get('/api/v2/assessments/:id/summary', (req,res) => {
+    if (typeof req.query.workspace !== 'string' || !scoped(req.query.workspace)) return res.sendStatus(400);
+    const envelope = signedSummary(engine, ownerKey, req.params.id, req.query.workspace);
+    if (!envelope) return res.sendStatus(404);
+    res.json(envelope);
+  });
+  app.post('/api/v2/assessments', async (req,res) => {
     const { requestId, workspaces, priority, goal } = req.body || {};
     if (goal !== undefined && goal !== objective) return res.sendStatus(400);
     try {
-      const id = engine.create(requestId, workspaces ?? WORKSPACES.map(w => w.id), priority);
+      const scopes = workspaces === undefined ? WORKSPACES.map(w => w.id) : workspaces;
+      if (!Array.isArray(scopes) || !scopes.length || scopes.length > 4 || !scopes.every(scoped)) return res.sendStatus(400);
+      const planned = await commanderPlan(db,env,scopes);
+      const id = engine.create(requestId, scopes, priority, 'assess', undefined, planned);
       res.status(202).json({id});
       run();
     } catch (e) { res.sendStatus(e instanceof Error && e.message === 'Invalid request' ? 400 : 409); }

@@ -49,7 +49,7 @@ it('never crosses workspace boundaries or trusts unsupported capabilities',async
   expect(read).not.toHaveBeenCalled();
   expect(()=>engine.create('x',['other'])).toThrow();
   expect(()=>engine.receive('crm','sites.down','agency','e1')).toThrow();
-  expect(()=>engine.receive('monitor','sites.down','personal','e1')).not.toThrow();
+  expect(()=>engine.receive('monitor','sites.down','personal','e1')).toThrow();
   expect(engine.tools('personal').some(t=>t.name==='clients')).toBe(false);
 });
 

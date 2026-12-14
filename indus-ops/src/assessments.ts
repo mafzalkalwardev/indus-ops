@@ -78,9 +78,9 @@ export class Assessments {
     }));
   }
 
-  private enqueue(mission: string, workspace: string, spec: AssessmentTool, parent: number | null = null) {
+  private enqueue(mission: string, workspace: string, spec: AssessmentTool, parent: number | null = null, permitted = true) {
     if (!spec.workspaces.includes(workspace)) return;
-    const status = this.registered(spec) && this.readers.has(keyOf(workspace, spec.name)) ? 'ready' : 'unavailable';
+    const status = permitted && this.registered(spec) && this.readers.has(keyOf(workspace, spec.name)) ? 'ready' : 'unavailable';
     const result = this.db.prepare('INSERT OR IGNORE INTO assessment_tasks(mission,workspace,tool,agent,status,parent) VALUES(?,?,?,?,?,?)')
       .run(mission, workspace, spec.name, spec.agent, status, parent);
     if (result.changes) this.event(mission, workspace, Number(result.lastInsertRowid), status, 0);
@@ -91,7 +91,7 @@ export class Assessments {
       .run(mission, workspace, task, kind, Date.now(), generation);
   }
 
-  create(request: string, scopes: string[], priority = 3, intent = 'assess', selected?: string[]) {
+  create(request: string, scopes: string[], priority = 3, intent = 'assess', selected?: string[], planned?: string[]) {
     if (typeof request !== 'string' || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(request) ||
         !Number.isInteger(priority) || priority < 1 || priority > 5 || !Array.isArray(scopes) ||
         !scopes.length || scopes.length > WORKSPACES.length || new Set(scopes).size !== scopes.length ||
@@ -106,7 +106,7 @@ export class Assessments {
       this.db.prepare("INSERT INTO assessments VALUES(?,?,?,?,?,'open',?,NULL)").run(id, hash, intent, JSON.stringify(scopes), priority, Date.now());
       for (const workspace of scopes) {
         for (const spec of assessmentTools) {
-          if (!selected || selected.includes(spec.name)) this.enqueue(id, workspace, spec);
+          if (!selected || selected.includes(spec.name)) this.enqueue(id, workspace, spec, null, !planned || planned.includes(spec.name));
         }
       }
       writeAudit(this.db, 'commander', 'assessment-created', id, intent);
@@ -118,7 +118,8 @@ export class Assessments {
   receive(source: string, kind: string, workspace: string, eventId: string) {
     if (!Object.hasOwn(subscriptions, kind) || subscriptions[kind][0] !== source) throw Error('Unsupported event');
     const target = subscriptions[kind][1];
-    if (!specFor(target).workspaces.includes(workspace)) throw Error('Not in scope');
+    if (!assessmentTools.some(t => t.agent === source && t.workspaces.includes(workspace)) ||
+        !specFor(target).workspaces.includes(workspace)) throw Error('Not in scope');
     return this.create(eventId, [workspace], 4, kind, [target]);
   }
 
@@ -227,6 +228,7 @@ export class Assessments {
   replay(id: string, task: number) {
     return this.db.transaction(() => {
       if (this.stopped() || !this.db.prepare("SELECT 1 FROM assessments WHERE id=? AND state='reported'").get(id)) return false;
+      if (Number(this.db.prepare("SELECT count(*) FROM assessments WHERE state='open'").pluck().get()) >= limits.maxOpen) return false;
       if (!this.db.prepare("UPDATE assessment_tasks SET generation=generation+1, attempts=0, due=0, status='ready' WHERE mission=? AND id=? AND status='dead' AND generation<2").run(id,task).changes) return false;
       this.db.prepare("UPDATE assessments SET state='open',finished=NULL WHERE id=?").run(id);
       writeAudit(this.db,'owner','assessment-replay',id,String(task));

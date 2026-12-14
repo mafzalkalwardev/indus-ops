@@ -47,7 +47,7 @@ export function specialistReader(url: string, key: string, workspace: string, to
     if (!response.ok || !size || size > limits.bytes) throw Error('Specialist unavailable');
     const data = await response.json() as { reading: Reading; mac: string };
     if (typeof data.mac !== 'string' || !safeEqual(data.mac, assessmentMac(key, 'result', nonce, data.reading)) ||
-        !validReading(data.reading, Date.now()) || data.reading.source !== 'sqlite') throw Error('Invalid evidence');
+        !validReading(data.reading, Date.now()) || !['sqlite','synthetic'].includes(data.reading.source)) throw Error('Invalid evidence');
     return data.reading;
   };
 }
@@ -70,4 +70,24 @@ export function configuredReaders(db: InstanceType<typeof Database>, env: NodeJS
     }
   }
   return readers;
+}
+
+export async function commanderPlan(db: InstanceType<typeof Database>, env: NodeJS.ProcessEnv, workspaces: string[]) {
+  const key = env.INDUS_READ_COMMANDER_KEY;
+  const url = env.INDUS_READ_COMMANDER_URL;
+  if (!key && !url) return undefined;
+  if (!key || key.length < 32 || key === env.INDUS_BOT_TOKEN || !url || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(url) ||
+      !db.prepare("SELECT 1 FROM registry WHERE id='commander' AND base_url=?").get(url)) throw Error('Commander unavailable');
+  const registered = db.prepare("SELECT bot_id || ':' || task FROM bot_tasks WHERE risk IN ('read','draft') ORDER BY bot_id,task").pluck().all() as string[];
+  const at = Date.now(), nonce = randomBytes(16).toString('hex');
+  const mac = assessmentMac(key,'plan',workspaces,registered,nonce,at);
+  const response = await fetch(url+'/api/internal/assessment-plan', {
+    method:'POST', headers:{'content-type':'application/json'}, redirect:'error', signal:AbortSignal.timeout(3000),
+    body:JSON.stringify({workspaces, registered, nonce, at, mac}),
+  });
+  if (!response.ok || Number(response.headers.get('content-length')) > limits.bytes) throw Error('Plan unavailable');
+  const data = await response.json() as {tools:string[]; mac:string};
+  if (!Array.isArray(data.tools) || typeof data.mac !== 'string' ||
+      !safeEqual(data.mac,assessmentMac(key,'planned',nonce,data.tools))) throw Error('Invalid plan');
+  return data.tools;
 }

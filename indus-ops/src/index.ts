@@ -431,7 +431,7 @@ function requireUser(req: express.Request, res: express.Response, next: express.
 
 registerOperations(app, db, requireUser);
 registerDaily(app, db, requireUser);
-const assessments = registerAssessments(app, db, requireUser, env);
+const assessments = registerAssessments(app, db, requireUser, env, ownerKey);
 
 app.get('/api/overview', requireUser, async (_req, res) => {
   const list = await fleetState();

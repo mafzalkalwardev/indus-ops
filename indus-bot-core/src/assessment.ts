@@ -75,9 +75,16 @@ export function serveAssessment(app: Express, db: Sqlite, agent: string, env: No
     }
     try {
       const value = db.prepare(spec.query).pluck().get();
-      const reading = { value, observed: Date.now(), source: 'sqlite' };
+      const reading = { value, observed: Date.now(), source: env.INDUS_SYNTHETIC_DATA === '1' ? 'synthetic' : 'sqlite' };
       if (!validReading(reading, Date.now())) return res.sendStatus(503);
       res.set('Cache-Control', 'no-store').json({ reading, mac: assessmentMac(key, 'result', nonce, reading) });
     } catch { res.sendStatus(503); }
   });
+}
+
+// Commander only orders existing projections. Missing capability stays visible to the owner.
+export function planAssessment(workspaces: string[], registered: string[]) {
+  const available = new Set(registered);
+  return assessmentTools.filter(t => t.workspaces.some(w => workspaces.includes(w)) &&
+    available.has(t.agent + ':' + t.capability)).map(t => t.name);
 }
