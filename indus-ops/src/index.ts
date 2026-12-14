@@ -619,10 +619,10 @@ const server = app.listen(port, host, () => {
 });
 
 if (speech) {
-  const shutdown = () => {
-    speech.close();
+  const shutdown = async () => {
     server.close();
     server.closeAllConnections();
+    await speech.close();
   };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);

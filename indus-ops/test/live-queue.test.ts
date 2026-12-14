@@ -30,7 +30,7 @@ for line in sys.stdin:
     await turn('next');
     expect(events).toEqual([{type:'error',reason:'WorkerUnavailable'}, {type:'done'}]);
   } finally {
-    queue.close();
+    await queue.close();
     vi.unstubAllEnvs();
     rmSync(dir, {recursive:true, force:true});
   }
@@ -75,7 +75,7 @@ for line in sys.stdin:
     kill.mockRestore();
     spawn.mockRestore();
     child?.kill('SIGKILL');
-    queue.close();
+    await queue.close();
     vi.unstubAllEnvs();
     rmSync(dir, {recursive: true, force: true});
   }
@@ -108,10 +108,10 @@ for line in sys.stdin:
     await Promise.all(queued);
     expect(seen.mock.calls.map(call=>call[0])).toEqual([{type:'error',reason:'WorkerUnavailable'}]);
     expect(deferred).toHaveBeenCalledOnce();
-    queue.close();
+    await queue.close();
     expect(queue.add(job)).toBe(false);
   } finally {
-    queue.close();
+    await queue.close();
     vi.unstubAllEnvs();
     rmSync(dir,{recursive:true,force:true});
   }

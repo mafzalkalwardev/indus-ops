@@ -64,6 +64,7 @@ function presentation(body: Record<string, any>, agent: string) {
 export class LiveQueue {
   private child?: ChildProcessWithoutNullStreams;
   private retiring?: ChildProcessWithoutNullStreams;
+  private retirement?: Promise<void>;
   private active?: Job;
   private requestId = "";
   private pending: Job[] = [];
@@ -83,13 +84,14 @@ export class LiveQueue {
       active: Boolean(this.active), queued: this.pending.length };
   }
 
-  close() {
+  async close() {
     this.closed = true;
     const jobs = this.active ? [this.active, ...this.pending] : this.pending;
     this.active = undefined;
     this.pending = [];
     this.unload();
     for (const job of jobs) job.finish();
+    await this.retirement;
   }
 
   add(job: Job) {
@@ -113,13 +115,13 @@ export class LiveQueue {
     this.ready = false;
     if (!old) return;
     this.retiring = old;
-    const retired = () => {
-      if (this.retiring !== old) return;
-      this.retiring = undefined;
-      this.run();
-    };
-    old.once('exit', retired);
-    old.once('close', retired); // A failed spawn can close without emitting exit.
+    this.retirement = new Promise(resolve => {
+      old.once('close', () => {
+        this.retiring = undefined;
+        resolve();
+        this.run();
+      });
+    });
     old.kill('SIGKILL');
   }
   private fail(child: ChildProcessWithoutNullStreams, exited = false) {
@@ -315,10 +317,10 @@ export function createLiveRuntime() {
     invalidateWorkspace(workspace: string) {
       for (const controller of workspacesInUse.get(workspace) ?? []) controller.abort();
     },
-    close() {
+    async close() {
       clearInterval(pressure);
       for (const sid of sessions.keys()) stopSession(sid);
-      for (const queue of Object.values(queues)) queue.close();
+      await Promise.all(Object.values(queues).map(queue => queue.close()));
     },
     depth: () => queues.conversation.status().queued,
     status: () => Object.fromEntries(Object.entries(queues).map(([key, queue]) =>

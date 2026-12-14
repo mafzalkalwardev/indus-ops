@@ -21,7 +21,7 @@ This draft builds from the tested integration checkpoint `2b09deee2bf9f686fcf6ae
 | Faster Whisper | Local-only CTranslate2, push-to-talk PCM16, VAD, explicit language inventory, no public ASR. | English, Pakistani Urdu, Sindhi and mixed speech unaccepted. Previous Whisper Base mixed result was poor. Turbo availability and WER/CER are unverified. |
 | Piper | Separate local native lane for operator-approved Urdu or Sindhi bundles with the required script and language metadata. Commander retains its English identity. Roman Urdu is text-only. | No approved Urdu/Sindhi pack was found in this workspace. Native-language voice quality and mixed speech remain unaccepted. |
 
-For Ubuntu 24.04 ARM64 the historical profile is 4 cores, 23 GiB RAM, no swap and about 13 GiB free disk. Start with 2 threads per lane and verify combined CPU, RSS and disk on the actual service account. Workers start on demand, warm explicitly, and retire idle after 45 seconds for Nano, 60 for native and 120 for Kokoro and conversation. The manager uses single flight per lane, up to four waiting jobs, bounded priority bursts, correlated frames, timeout/restart, and idle eviction below the configured free-memory reserve. The default reserve is 768 MiB. It is a host-memory guard and does not cap process RSS or a service cgroup. Active cancellation terminates the worker to stop its inference and may make the next request cold. The conversation lane waits for a synthesis result per segment, which bounds pending audio. The browser can play previous audio while later segments generate. Under sustained RTF over 1 late chunks still produce gaps.
+For Ubuntu 24.04 ARM64 the historical profile is 4 cores, 23 GiB RAM, no swap and about 13 GiB free disk. Start with 2 threads per lane and verify combined CPU, RSS and disk on the actual service account. Workers start on demand, warm explicitly, and retire idle after 45 seconds for Nano, 60 for native and 120 for Kokoro and conversation. The manager uses single flight per lane, up to four waiting jobs, bounded priority bursts, correlated frames, timeout/restart, and idle eviction below the configured free-memory reserve. The default reserve is 768 MiB. It is a host-memory guard and does not cap process RSS or a service cgroup. Active cancellation terminates the worker to stop its inference and may make the next request cold. The conversation lane waits for a synthesis result per segment, which bounds pending audio. Graceful shutdown waits for worker close and reaping before test teardown. Linux parent-death handling terminates inference if the hub is killed. Reaping after a hard parent kill depends on the host init process. The browser can play previous audio while later segments generate. Under sustained RTF over 1 late chunks still produce gaps.
 
 The planned 16 GiB workstation with i7 and 8 GiB RTX 4060 has no measured profile. Start CPU-only. Verify exact driver, CUDA, installed torch and CTranslate2 builds before setting GPU configuration. Kokoro uses a CPU ONNX session in this candidate. Linux uses an anonymous in-memory reference and kills workers on parent death. Non-Linux runs require a private RAM disk for decrypted prompts and separate validation.
 
@@ -32,10 +32,38 @@ The planned 16 GiB workstation with i7 and 8 GiB RTX 4060 has no measured profil
 3. Inspect Ollama's local installed tags and choose `INDUS_LIVE_OLLAMA_MODEL` explicitly. This code does not pull models. Set the model root, thread overrides if needed, and `INDUS_LIVE_VOICE=1` on an isolated authorized staging process with held jobs. Keep the feature disabled in production while release gates are open.
 4. Run the private evaluation commands. Review every WAV for intelligibility and identity, including the four Commander styles and both Nicole reference families. Compare stock Nicole at 1.00 and 1.10 with synchronized playback logs. Evaluate English, Pakistani Urdu, Sindhi, Roman Urdu and mixed speech against human-reviewed reference transcripts. For mixed samples include names, dates, technical phrases, short commands and spontaneous speech.
 5. On native ARM64, record worker cold/warm timing, queue wait, response timing, CPU and peak RSS, sustained RTF, and underruns. Measure five consecutive conversations, interrupted turns and a multi-agent briefing using physical loopback for end-of-speech to audible onset and cancellation to silence. Current target gates are under 2 s warm where feasible, under 200 ms interruption-to-silence, sustained RTF below 1, no overlap, and explicit owner permission. Keep Commander in asynchronous mode until measurements justify changing it.
-6. Review the draft against the latest unified Fleet integration candidate, rerun the combined checks and the native release transaction with synthetic state, then follow the owner-controlled release process. No release or merge is part of this order.
+6. Review the draft against the latest unified Fleet integration candidate, rerun the combined checks and the native release transaction with synthetic state, then follow the owner-controlled release process. The downstream release draft also records the cutover as blocked. [Release acceptance draft #28](https://github.com/mafzalkalwardev/indus-ops/pull/28)
 
 ### Evidence by measurement type
 
-The Cloud host is Debian 13 x86-64 with Node 22.23.5 and Chromium. The browser fixture submits real HTTP requests and uses a synthetic audio input device and generated WAVs. A successful request, WAV decode, scheduled callback, or render-time meter update does not measure a neural generation or audible speaker output. Approved neural auditions in this workspace are **0 of 19**. The registry is included in the private audition runner, which records unavailable cases and emits only non-sensitive metrics. Existing APIs persisted encrypted records in tests and isolated agent/workspace retrieval. A synthetic model emitted context-dependent chunks through the actual worker protocol, including cancellation after correction, deletion or sign-out. The verified survey threshold remains five independent respondents per released finding.
+The Cloud host ran Debian 13 x86-64 with Node 22.23.5 and Chromium. On executable checkpoint `8945941ed9e14a51ebdd681d0cc3f33dcf241ebc`, 154 workspace tests, 12 Python tests, workspace and explicit hub/Commander TypeScript checks passed. Chromium measured 20 warm **missing-model** HTTP turns at **3.42 ms P50** and **6.83 ms P95**. Twelve synthetic WAV interruptions took at most **0.10 ms** to dispatch the stop in JavaScript. These timings describe local control and transport. They do not measure acoustic silence or neural latency. Chromium also exercised synthetic push-to-talk, owner authentication and CSRF, and a verified Boardroom round marked text-only. The full Headquarters navigation passed at 1440, 820 and 390 pixels with the voice feature disabled.
+
+A synthetic model emitted context-dependent chunks through the real worker protocol. The tests confirmed agent reader grants, workspace isolation, and cancellation after correction, deletion and sign-out. Existing encrypted memory, feedback, survey gating and restore checks also passed. The verified survey threshold remains five independent respondents per released finding.
+
+## Audition inventory
+
+The private audition runner enumerated all 19 assignments and 48 additional reference, expression, and speed cases. All 67 were unavailable in Cloud. No WAVs were generated in this inventory run.
+
+| Speaker | Voice | Cloud audition |
+| --- | --- | --- |
+| Commander | `afzal-v2` | Approved private reference and Nano absent |
+| Monitor | `bm_daniel` | Kokoro runtime/assets absent |
+| SEO | `af_nova` | Kokoro runtime/assets absent |
+| Mailforge | `bf_emma` | Kokoro runtime/assets absent |
+| Inquiries | `af_heart` | Kokoro runtime/assets absent |
+| Leads | `am_adam` | Kokoro runtime/assets absent |
+| Reports | `bm_george` | Kokoro runtime/assets absent |
+| Marketing | `af_bella` | Kokoro runtime/assets absent |
+| Scheduler | `bf_alice` | Kokoro runtime/assets absent |
+| Security | `am_fenrir` | Kokoro runtime/assets absent |
+| Backup | `am_michael` | Kokoro runtime/assets absent |
+| DevOps | `am_echo` | Kokoro runtime/assets absent |
+| Content | `af_aoede` | Kokoro runtime/assets absent |
+| Translator | `af_kore` | Kokoro runtime/assets absent |
+| CRM | `af_sarah` | Kokoro runtime/assets absent |
+| Invoice | `bm_lewis` | Kokoro runtime/assets absent |
+| Support | `af_nicole` | Kokoro runtime/assets absent |
+| Competitor | `am_onyx` | Kokoro runtime/assets absent |
+| Analytics | `bf_isabella` | Kokoro runtime/assets absent |
 
 Remaining gaps include recovery of installed source, physical latency, native ARM64 release validation, approved assets, human listening, and model language acceptance. The Fleet projection presently speaks verified counts. A separate agent-authored briefing bus or scoped free-text briefing is outside the available baseline.

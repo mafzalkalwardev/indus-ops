@@ -94,7 +94,7 @@ runpy.run_path(sys.argv[0],run_name='__main__')
     speech.stopSession('second-session');
     await expect(readToEnd(signedOut)).rejects.toThrow();
   } finally {
-    speech.close();
+    await speech.close();
     server.close();
     server.closeAllConnections();
     db.close();
