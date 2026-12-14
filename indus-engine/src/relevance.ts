@@ -35,8 +35,13 @@ export type Evidence = {
 function label(value: unknown) {
   return typeof value === "string" && !!value.trim() && value.length <= 160;
 }
+function exact(obj: object, allowed: string[]) {
+  return Object.keys(obj).every((key) => allowed.includes(key));
+}
 function entity(e: Entity) {
-  return e && types.includes(e.type) && label(e.name);
+  return (
+    e && exact(e, ["type", "name"]) && types.includes(e.type) && label(e.name)
+  );
 }
 export function validateEvidence(m: MemoryInput) {
   if (m.thread !== undefined && (!label(m.thread) || m.kind !== "conversation"))
@@ -45,6 +50,7 @@ export function validateEvidence(m: MemoryInput) {
   if (
     (edge !== undefined &&
       (!edge ||
+        !exact(edge, ["from", "to", "relation"]) ||
         !entity(edge.from) ||
         !entity(edge.to) ||
         !label(edge.relation))) ||
@@ -57,6 +63,15 @@ export function validateEvidence(m: MemoryInput) {
         !derivedFrom.every(label))) ||
     (outcome !== undefined &&
       (!outcome ||
+        !exact(outcome, [
+          "project",
+          "planned",
+          "actual",
+          "metric",
+          "strategy",
+          "problem",
+          "direction",
+        ]) ||
         !label(outcome.project) ||
         !label(outcome.metric) ||
         !label(outcome.strategy) ||

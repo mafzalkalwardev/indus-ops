@@ -1,4 +1,6 @@
-# Personality and private intelligence v1
+# Personality and private intelligence
+
+See [Phase 2](ADAPTIVE_INTELLIGENCE.md) for the current context, review, privacy and integration contracts.
 
 Use the TypeScript exports of @indus/engine on Node 22 or later. Ops and AI OS hosts can use the same local module. The frontend and voice worker should consume authorized projections through their own authenticated host. This package opens no HTTP endpoint and grants no action permissions.
 

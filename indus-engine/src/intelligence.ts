@@ -269,6 +269,9 @@ export function openIntelligence(
       const base = s.memory.find((m) => m.id === source);
       if (
         !base ||
+        (base.thread && base.thread !== input.thread) ||
+        (base.classification !== "verified" &&
+          input.classification === "verified") ||
         input.readers.some((r) => !base.readers.includes(r)) ||
         input.confidence > base.confidence ||
         (base.task && input.task !== base.task) ||
@@ -432,7 +435,7 @@ export function openIntelligence(
         personalities: s.versions,
         findings: findings(s.ballots),
       })),
-    audit: () => read().audit,
+    audit: () => inspect("audit", (s) => s.audit),
     strategy: (project: string) =>
       inspect("strategy", (s) => strategy(s.memory, project)),
     conflicts: () =>
@@ -556,6 +559,11 @@ export function openIntelligence(
     },
     shareSurvey: (readers: string[]) =>
       update((s) => {
+        if (
+          !Array.isArray(readers) ||
+          readers.some((name) => !["commander", "support"].includes(name))
+        )
+          throw Error("Unsupported survey audience");
         readers.forEach(profile);
         log(s, "survey permissions");
         s.surveyReaders = readers;

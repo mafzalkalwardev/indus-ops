@@ -11,3 +11,4 @@ export type { ModelRecord, ModelFileReport } from './models';
 export * from './personality'
 export * from './intelligence'
 export type { LocalEncoder, Evidence } from './relevance'
+export { composeLocalRequest, type AdaptiveContext } from './context'

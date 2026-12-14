@@ -26,9 +26,7 @@ Local models, no paid API without approval, a split between planning and executi
 
 ## Anonymized survey findings
 
-Responses are still being collected. Nothing from that survey was imported in this change.
-
-`POST /api/owner/survey` accepts 1 to 40 consolidated findings only when `ownerApproved` is true. Each finding is stored as `opinion` or `fact`. An opinion is labeled “Opinion, not a verified fact” and is not promoted. The table has no respondent, email, name, or address column. A payload that carries one of those keys, or a statement with an email or a phone number, is rejected. Statements are encrypted with the owner key.
+The [Phase 2 owner workflow](ADAPTIVE_INTELLIGENCE.md) replaces free-text survey uploads with a local, owner-attested ballot importer. The Voice panel reads only thresholded observations. No real responses were used.
 
 ## Panel
 
