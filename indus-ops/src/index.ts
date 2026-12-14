@@ -1,3 +1,4 @@
+import { registerAssessments } from './assessment-routes';
 import { registerDaily } from './daily';
 import { missionReport, registerOperations } from './operations';
 import { randomBytes } from 'node:crypto';
@@ -430,6 +431,7 @@ function requireUser(req: express.Request, res: express.Response, next: express.
 
 registerOperations(app, db, requireUser);
 registerDaily(app, db, requireUser);
+const assessments = registerAssessments(app, db, requireUser, env, ownerKey);
 
 app.get('/api/overview', requireUser, async (_req, res) => {
   const list = await fleetState();
@@ -504,6 +506,7 @@ app.post('/api/control', requireUser, async (req, res) => {
   const action = String(req.body?.action || '');
   if (action === 'stop') {
     setOpsFlag(db, 'emergency', '1');
+    assessments.interrupt();
     return res.json({ emergency: true });
   }
   if (action === 'clear') {
