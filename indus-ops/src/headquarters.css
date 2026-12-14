@@ -1,47 +1,259 @@
-#app>nav{gap:4px;padding:16px 12px;flex-wrap:nowrap}
-#app>nav button{flex-shrink:0;border-radius:10px;font-size:14px}
-#app>header{position:relative}
-main{animation:arrive .22s ease-out}
-@keyframes arrive{from{opacity:.4;transform:translateY(4px)}}
-button{transition:background .16s,border-color .16s,transform .16s}
-button:active{transform:translateY(1px)}
-button:disabled{cursor:not-allowed}
-.hq,dialog{background:#101c2a;border:1px solid #304256;border-radius:16px;padding:20px;color:var(--ink);min-width:0}
-.hq h2{margin-bottom:10px}
-.hq p,.hq li{font-size:14px;color:#b6c8db}
-.hq strong,.hq b{color:#f4d58d}
-.hq a{color:#9de4ec}
-.hq label{display:grid;gap:6px;margin:10px 0;min-width:0}
-.hq input,.hq select,.hq textarea,dialog input{width:100%;min-width:0;max-width:100%;background:#091320;color:#eff6ff;border:1px solid #415668;padding:10px;border-radius:9px}
-.hq input[type=checkbox]{width:auto}
-.hq .bar label{display:flex;align-items:center}
-.hq .bar{gap:8px}
-.hq .rowline{padding:12px 0;border-bottom:1px solid #2a4052;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.hq .eyebrow{font:600 11px ui-monospace,monospace;color:#8bd9cc;letter-spacing:.14em;text-transform:uppercase}
-.hq .metric{font:600 26px system-ui;display:block;color:var(--ink)}
-.hq .split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px}
-.hq .step{padding:14px;border:1px solid #3a586b;border-radius:10px;background:#0b1724;flex:1;min-width:140px}
-.hq .step+.step{border-left:3px solid #f4d58d}
-.hq progress{width:100%;accent-color:#8bd9cc}
-.hq canvas{width:100%;height:78px;background:#08131f;border-radius:12px}
-.hq summary{cursor:pointer;padding:8px 0}
-dialog{width:min(92vw,580px);max-height:80vh}
-dialog::backdrop{background:#020817c9}
-dialog button{margin:4px}
-#mapbox{overflow:auto;max-height:65vh;cursor:grab;touch-action:pan-x pan-y;background:radial-gradient(ellipse,#173849,#09131e 70%);border-radius:12px}
-#mapbox svg{display:block;min-width:740px;width:100%}
-#mapbox button{background:#0f1d2d;border:1px solid var(--accent);border-radius:12px;display:flex;justify-content:center;color:#fff;gap:4px;flex-direction:column;width:100%;height:100%;font:600 13px system-ui;padding:3px}
-#mapbox button[aria-pressed=true]{background:#233e50;box-shadow:inset 0 0 0 2px var(--accent)}
-#mapbox button small{font-weight:400;color:#c7d6e7}
-#mapbox button svg{min-width:0;width:25px;height:25px;color:var(--accent)}
-#mapbox .flash{stroke-dasharray:5 12;animation:neural-flow .85s linear 2}
-#mapbox .active{stroke:#f4d58d;stroke-width:2}
-#app>nav button:hover,.hq button.ghost:hover{background:#1b3243}
-@media(max-width:760px){#app>nav{flex-wrap:wrap;padding:8px}#app>nav button{font-size:13px;padding:6px 9px}.hq{padding:14px}.fleet-kpis{grid-template-columns:1fr 1fr}#mapbox{max-height:52vh}}
-@media(prefers-reduced-motion:reduce){*,*::after,*::before{animation:none!important;transition:none!important}}
-#mapbox>svg{min-width:0}
-#snapshot,#infra{display:grid;gap:16px;min-width:0}
-#pickAgent{width:auto;margin-left:auto}
-#neural-room .bar{margin-bottom:12px}
-#neural-room h2{margin:0}
-@media(max-width:760px){#neural-room{padding:10px}#mapbox button{font-size:15px}#mapbox button small{font-size:14px}}
+#app > nav {
+  gap: 4px;
+  padding: 16px 12px;
+  flex-wrap: nowrap;
+}
+#app > nav button {
+  flex-shrink: 0;
+  border-radius: 10px;
+  font-size: 14px;
+}
+#app > header {
+  position: relative;
+}
+main {
+  animation: arrive 0.22s ease-out;
+}
+@keyframes arrive {
+  from {
+    opacity: 0.4;
+    transform: translateY(4px);
+  }
+}
+button {
+  transition:
+    background 0.16s,
+    border-color 0.16s,
+    transform 0.16s;
+}
+button:active {
+  transform: translateY(1px);
+}
+button:disabled {
+  cursor: not-allowed;
+}
+.hq,
+dialog {
+  background: #101c2a;
+  border: 1px solid #304256;
+  border-radius: 16px;
+  padding: 20px;
+  color: var(--ink);
+  min-width: 0;
+}
+.hq h2 {
+  margin-bottom: 10px;
+}
+.hq p,
+.hq li {
+  font-size: 14px;
+  color: #b6c8db;
+}
+.hq strong,
+.hq b {
+  color: #f4d58d;
+}
+.hq a {
+  color: #9de4ec;
+}
+.hq label {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  min-width: 0;
+}
+.hq input,
+.hq select,
+.hq textarea,
+dialog input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  background: #091320;
+  color: #eff6ff;
+  border: 1px solid #415668;
+  padding: 10px;
+  border-radius: 9px;
+}
+.hq input[type="checkbox"] {
+  width: auto;
+}
+.hq .bar label {
+  display: flex;
+  align-items: center;
+}
+.hq .bar {
+  gap: 8px;
+}
+.hq .rowline {
+  padding: 12px 0;
+  border-bottom: 1px solid #2a4052;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hq .eyebrow {
+  font:
+    600 11px ui-monospace,
+    monospace;
+  color: #8bd9cc;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.hq .metric {
+  font: 600 26px system-ui;
+  display: block;
+  color: var(--ink);
+}
+.hq .split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
+}
+.hq .step {
+  padding: 14px;
+  border: 1px solid #3a586b;
+  border-radius: 10px;
+  background: #0b1724;
+  flex: 1;
+  min-width: 140px;
+}
+.hq .step + .step {
+  border-left: 3px solid #f4d58d;
+}
+.hq progress {
+  width: 100%;
+  accent-color: #8bd9cc;
+}
+.hq canvas {
+  width: 100%;
+  height: 78px;
+  background: #08131f;
+  border-radius: 12px;
+}
+.hq summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+dialog {
+  width: min(92vw, 580px);
+  max-height: 80vh;
+}
+dialog::backdrop {
+  background: #020817c9;
+}
+dialog button {
+  margin: 4px;
+}
+#mapbox {
+  overflow: auto;
+  max-height: 65vh;
+  cursor: grab;
+  touch-action: pan-x pan-y;
+  background: radial-gradient(ellipse, #173849, #09131e 70%);
+  border-radius: 12px;
+}
+#mapbox svg {
+  display: block;
+  min-width: 740px;
+  width: 100%;
+}
+#mapbox button {
+  background: #0f1d2d;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  display: flex;
+  justify-content: center;
+  color: #fff;
+  gap: 4px;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  font: 600 13px system-ui;
+  padding: 3px;
+}
+#mapbox button[aria-pressed="true"] {
+  background: #233e50;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#mapbox button small {
+  font-weight: 400;
+  color: #c7d6e7;
+}
+#mapbox button svg {
+  min-width: 0;
+  width: 25px;
+  height: 25px;
+  color: var(--accent);
+}
+#mapbox .flash {
+  stroke-dasharray: 5 12;
+  animation: neural-flow 0.85s linear 2;
+}
+#mapbox .active {
+  stroke: #f4d58d;
+  stroke-width: 2;
+}
+#app > nav button:hover,
+.hq button.ghost:hover {
+  background: #1b3243;
+}
+@media (max-width: 760px) {
+  #app > nav {
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  #app > nav button {
+    font-size: 13px;
+    padding: 6px 9px;
+  }
+  .hq {
+    padding: 14px;
+  }
+  .fleet-kpis {
+    grid-template-columns: 1fr 1fr;
+  }
+  #mapbox {
+    max-height: 52vh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after,
+  *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+#mapbox > svg {
+  min-width: 0;
+}
+#snapshot,
+#infra {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+#pickAgent {
+  width: auto;
+  margin-left: auto;
+}
+#neural-room .bar {
+  margin-bottom: 12px;
+}
+#neural-room h2 {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  #neural-room {
+    padding: 10px;
+  }
+  #mapbox button {
+    font-size: 15px;
+  }
+  #mapbox button small {
+    font-size: 14px;
+  }
+}
