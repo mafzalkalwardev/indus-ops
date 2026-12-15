@@ -206,6 +206,17 @@ export function hubPage(): string {
     window.addEventListener('unhandledrejection', event => report(event.reason));
     function badge(){ return pendingCount ? '<span class="count">'+pendingCount+'</span>' : ''; }
     let leave = () => {};
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel('indus-owner-session');
+      channel.onmessage = ({data}) => {
+        if (data !== 'signed-out') return;
+        leave();
+        clearInterval(timer);
+        csrf = '';
+        auth(false);
+      };
+    }
+
     function shell(title, body, active){
       leave(); leave = () => {};
       clearInterval(timer);
@@ -214,7 +225,14 @@ export function hubPage(): string {
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => navigate(btn.dataset.go));
       el('searchHQ').onclick=paletteDialog;
       const out = document.getElementById('out');
-      if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
+      if (out) out.onclick = async () => {
+        leave();
+        if ('BroadcastChannel' in window) {
+          const channel = new BroadcastChannel('indus-owner-session');
+          channel.postMessage('signed-out');
+          channel.close();
+        }
+        await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
     }
     function stateOf(bot){
       if (bot.status === 'offline' || (!bot.online && bot.status !== 'running')) return { cls:'offline', label:'offline' };
@@ -471,8 +489,8 @@ export function hubPage(): string {
       const health = data.health || {};
       const cards = agents.map(agent => '<article data-agent="'+esc(agent.agent)+'"><h2>'+esc(agent.name)+'</h2><p class="sub">'+esc(agent.voiceId)+' · '+esc(agent.engine)+'</p><p>'+esc(agent.personality)+'</p><p class="sub">'+esc(agent.duty)+'</p></article>').join('');
       const assets = (data.assets || []).map(item => '<li>'+esc(item.id)+': '+(item.present ? 'present' : 'not on this machine')+'</li>').join('');
-      const history = (data.history || []).map(item => '<li>'+esc(item.agent)+' · '+(item.spoken ? 'audio generated' : 'text only')+' · '+esc(item.reason)+'</li>').join('');
-      shell('Voice', '<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Queued synthesis: '+esc(health.queueDepth ?? 'Unavailable')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Save a hands-free preference. Listening stays off until a recognizer is accepted.</label><label>Specialist voice<select id="voice-pick"><option value="">Approved voice</option>'+(data.kokoroVoices||[]).map(id => '<option value="'+esc(id)+'">'+esc(id)+'</option>').join('')+'</select></label><label>Say instead of<input id="say-term" placeholder="INDUS"></label><label>Pronounce as<input id="say-as" placeholder="Indus"></label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" disabled id="mic">Allow microphone</button> <button type="button" class="ghost" disabled id="talk">Hold to talk</button> <span class="sub">Speech recognition unavailable. Use typed instructions.</span> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Conversation</h2><ul id="turns">'+((data.conversation||[]).map(turn => '<li>'+esc(turn.role)+' · '+esc(turn.agent)+' · '+esc(turn.text)+'</li>').join('') || '<li>No turns yet.</li>')+'</ul><p class="sub">Turns are text only. Microphone audio is not stored.</p></article><article><a href="#intelligence">Anonymized survey findings and personality settings →</a></article>', 'voice');
+      const history = (data.history || []).map(item => '<li>'+esc(item.agent)+' · '+(item.spoken ? 'spoke' : 'did not speak')+' · '+esc(item.reason)+'</li>').join('');
+      shell('Voice', (data.live ? '<p><a href="/api/voice/live/lab.html">Open local conversation</a></p>' : '')+'<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Speaking: '+(health.speaking && health.speaking.length ? esc(health.speaking.join(', ')) : 'nobody')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Save a hands-free preference. Listening stays off until a recognizer is accepted.</label><label>Specialist voice<select id="voice-pick"><option value="">Approved voice</option>'+(data.kokoroVoices||[]).map(id => '<option value="'+esc(id)+'">'+esc(id)+'</option>').join('')+'</select></label><label>Say instead of<input id="say-term" placeholder="INDUS"></label><label>Pronounce as<input id="say-as" placeholder="Indus"></label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" disabled id="mic">Allow microphone</button> <button type="button" class="ghost" disabled id="talk">Hold to talk</button> <span class="sub">Speech recognition unavailable. Use typed instructions.</span> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Conversation</h2><ul id="turns">'+((data.conversation||[]).map(turn => '<li>'+esc(turn.role)+' · '+esc(turn.agent)+' · '+esc(turn.text)+'</li>').join('') || '<li>No turns yet.</li>')+'</ul><p class="sub">Turns are text only. Microphone audio is not stored.</p></article><article><a href="#intelligence">Anonymized survey findings and personality settings →</a></article>', 'voice');
       document.getElementById('lang').value = settings.language || 'auto';
       let lastId = '';
       document.getElementById('save-voice').onclick = async () => {
@@ -567,7 +585,8 @@ export function hubPage(): string {
               await playClip(event.chunk.wavBase64, agent);
             }
           }
-          note.textContent = (reason || 'No audio was produced.')+(firstAudio?' · First audio '+firstAudio+' ms':'');
+          speakReader = null;
+          note.textContent = (reason || 'No audio was produced.')+(firstAudio?' · First audio '+firstAudio+' ms to first received audio':'');
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
       };
 

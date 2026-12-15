@@ -13,28 +13,43 @@ export class LiveSession {
     this.options = options;
     this.sources = new Set();
     this.history = [];
+    this.activePlayback = new Set();
+    this.playback = new Map();
     this.epoch = this.activation = this.until = 0;
     this.hide = () => { if (document.hidden) this.stop(); };
     document.addEventListener('visibilitychange', this.hide);
     this.leave = () => this.stop();
     window.addEventListener('pagehide', this.leave);
+    if ('BroadcastChannel' in window) {
+      this.sessionChannel = new BroadcastChannel('indus-owner-session');
+      this.sessionChannel.onmessage = event => { if (event.data === 'signed-out') this.stop(); };
+    }
   }
   interrupt() {
     const start = now();
     this.epoch++;
     this.request?.abort();
     this.request = null;
+    if (this.approval) {
+      this.acknowledge(this.approval,'interrupted',undefined,true).catch(()=>{});
+      this.approval = '';
+    }
     for (const node of this.sources) {
       node.stop();
       node.disconnect();
+      this.playback.get(node)?.finish();
     }
     this.sources.clear();
+    this.playback.clear();
+    this.activePlayback.clear();
+    this.notify({type:'playing', active:false});
     this.until = 0;
     this.notify({type:'interrupted', dispatchMs:now()-start});
   }
-  mute() {
+  closeMic() {
     this.activation++;
     clearTimeout(this.expire);
+    clearTimeout(this.releaseTimer);
     if (this.gate) {
       this.gate.port.onmessage = null;
       this.gate.disconnect();
@@ -43,20 +58,47 @@ export class LiveSession {
     this.stream = null;
     this.input?.close();
     this.input = null;
-    this.interrupt();
+    this.gate = null;
     this.notify({type:'mic', state:'off'});
+  }
+  mute() {
+    this.closeMic();
+    this.interrupt();
+  }
+  release() {
+    if (!this.gate) { this.closeMic(); return; }
+    this.gate.port.postMessage('release');
+    this.releaseTimer = setTimeout(() => this.closeMic(), 250);
   }
   stop() {
     this.mute();
     this.history = [];
     this.output?.close();
     this.output = null;
+    this.analyser = null;
+    this.analyserConnected = false;
     this.notify({type:'ended'});
   }
   dispose() {
     this.stop();
     document.removeEventListener('visibilitychange',this.hide);
     window.removeEventListener('pagehide',this.leave);
+    this.sessionChannel?.close();
+  }
+  async grant() {
+    if (document.hidden) return false;
+    const activation = this.activation;
+    this.notify({type:'mic',state:'requesting'});
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+      stream.getTracks().forEach(track => track.stop());
+      return activation === this.activation && !document.hidden;
+    } catch {
+      this.notify({type:'error',reason:'Microphone permission unavailable'});
+      return false;
+    } finally {
+      if (activation === this.activation) this.notify({type:'mic',state:'off'});
+    }
   }
   async listen() {
     this.mute();
@@ -89,7 +131,9 @@ export class LiveSession {
       this.gate.port.onmessage = ({data}) => {
         if (activation !== this.activation) return;
         if (data.type === 'start') this.interrupt();
+        else if (data.type === 'empty') this.closeMic();
         else {
+          if (this.options().pushToTalk) this.closeMic();
           this.notify({type:'endpoint', silenceMs:data.silenceMs, samples:data.pcm.length});
           this.turn({pcm:encode(data.pcm)},now()-data.silenceMs);
         }
@@ -103,21 +147,59 @@ export class LiveSession {
       }
     }
   }
-  async play(event, epoch, start, speed) {
+  async play(event, epoch, start) {
     const ctx = this.output;
     const buffer = await ctx.decodeAudioData(Uint8Array.from(atob(event.wav), x=>x.charCodeAt(0)).buffer);
     if (epoch !== this.epoch) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = speed;
-    source.connect(ctx.destination);
+    this.analyser ||= ctx.createAnalyser();
+    if (!this.analyserConnected) {
+      this.analyser.connect(ctx.destination);
+      this.analyserConnected = true;
+    }
+    source.connect(this.analyser);
     const at = Math.max(ctx.currentTime+.015, this.until);
-    const gap = this.until ? Math.max(0,ctx.currentTime-this.until)*1000 : 0;
-    this.until = at + buffer.duration/speed + event.gapMs/1000;
+    const gap = this.until ? Math.max(0,at-this.until)*1000 : 0;
+    this.until = at + buffer.duration + event.gapMs/1000;
     this.sources.add(source);
-    source.onended = () => this.sources.delete(source);
+    let resolve;
+    const finished = new Promise(done => { resolve = done; });
+    const finish = () => {
+      this.sources.delete(source);
+      this.activePlayback.delete(source);
+      this.playback.delete(source);
+      if (epoch === this.epoch && !this.activePlayback.size) this.notify({type:'playing', active:false});
+      resolve();
+    };
+    this.playback.set(source, {finish,finished});
+    source.onended = () => {
+      source.disconnect();
+      finish();
+    };
+    this.visualize(source, event.agent, at, epoch);
     source.start(at);
-    this.notify({type:'scheduled', estimatedMs:now()-start+(at-ctx.currentTime)*1000, underrunMs:gap});
+    this.notify({type:'scheduled', estimatedMs:now()-start+(at-ctx.currentTime)*1000,
+      deviceLatencyMs:((ctx.baseLatency || 0)+(ctx.outputLatency || 0))*1000, underrunMs:gap});
+  }
+  visualize(source, agent, at, epoch) {
+    const samples = new Float32Array(this.analyser.fftSize);
+    const frame = () => {
+      if (epoch !== this.epoch || !this.sources.has(source)) return;
+      if (this.output.currentTime >= at) {
+        this.activePlayback.add(source);
+        this.analyser.getFloatTimeDomainData(samples);
+        const amplitude = Math.sqrt(samples.reduce((sum, value) => sum+value*value, 0)/samples.length);
+        this.notify({type:'playing', active:true, agent, amplitude});
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+  acknowledge(id, outcome, signal, keepalive = false) {
+    return fetch('/api/voice/live/playback', {method:'POST', signal, keepalive,
+      headers:{'Content-Type':'application/json','X-CSRF-Token':this.csrf},
+      body:JSON.stringify({id,outcome})});
   }
   async turn(input, start=now()) {
     this.interrupt();
@@ -125,20 +207,29 @@ export class LiveSession {
     const epoch = this.epoch;
     const opts = this.options();
     const controller = this.request = new AbortController();
-    const speed = Math.min(1.25,Math.max(.8,Number(opts.speed)||1));
-    const history = opts.remember && this.agent === opts.agent ? this.history : [];
-    this.agent = opts.agent;
+    const scope = JSON.stringify([opts.agent, opts.workspace || '', Boolean(opts.remember)]);
+    const history = opts.remember && this.scope === scope ? this.history : [];
+    this.scope = scope;
     this.history = history;
-    let question = '', answer = '', done = false, failed = false;
+    let question = '', answer = '', done = false, failed = false, approval = '', audioCount = 0;
     try {
       this.output ||= new AudioContext({latencyHint:'interactive'});
       await this.output.resume();
+      if (epoch !== this.epoch) return;
       const response = await fetch('/api/voice/live', {
         method:'POST', signal:controller.signal,
         headers:{'Content-Type':'application/octet-stream','X-CSRF-Token':this.csrf},
         body:JSON.stringify({...opts,...input,history})
       });
-      if (!response.ok) throw Error('Request failed');
+      if (response.status === 429) {
+        this.notify({type:'error', reason:'Speech queue full. Try again.'});
+        return;
+      }
+      if (response.status === 409) {
+        this.notify({type:'error',reason:'A Fleet speech round is already active.'});
+        return;
+      }
+      if (!response.ok || !response.body) throw Error('Request failed');
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let pending = '';
       while (true) {
@@ -150,7 +241,11 @@ export class LiveSession {
         for (const line of lines) {
           if (epoch !== this.epoch) return;
           const event = JSON.parse(line);
-          if (event.type === 'audio') await this.play(event,epoch,start,speed);
+          if (event.type === 'approval') this.approval = approval = event.id;
+          if (event.type === 'audio') {
+            await this.play(event,epoch,start);
+            audioCount++;
+          }
           if (epoch !== this.epoch) return;
           if (event.type === 'owner') question = event.text;
           if (event.type === 'sentence') answer += event.text+' ';
@@ -162,6 +257,15 @@ export class LiveSession {
       }
       if (epoch !== this.epoch) return;
       if (!done) throw Error('Incomplete stream');
+      if (approval) {
+        await Promise.all([...this.playback.values()].map(playback=>playback.finished));
+        if (epoch !== this.epoch) return;
+        const played = await this.acknowledge(approval,failed ? 'failed' : audioCount ? 'played' : 'text-only',
+          controller.signal);
+        if (!played.ok) throw Error('Playback acknowledgement failed');
+        this.approval = '';
+        this.notify({type:'playback', outcome:failed ? 'failed' : audioCount ? 'played' : 'text-only'});
+      }
       if (question && answer && !failed && opts.remember) {
         this.history = [...history,{role:'user',content:question.slice(0,500)},
           {role:'assistant',content:answer.slice(0,500)}].slice(-4);

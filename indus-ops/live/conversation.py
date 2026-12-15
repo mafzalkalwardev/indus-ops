@@ -15,7 +15,7 @@ TERMS = {
 # Pauses are timing cues, never model tags.
 STYLES = {'confident':150, 'calm':290, 'excited':110, 'humour':210,
           'sarcasm':260, 'caring':310, 'disappointed':340, 'sad':400,
-          'crying':420, 'professional':200}
+          'crying':420, 'urgent':100, 'reassuring':250, 'warning':160, 'professional':200}
 
 
 def clean(text):
@@ -43,7 +43,12 @@ def spans(text, language='auto'):
         elif term in TERMS[native] and (mixed or language in ('ur','sd')):
             lang = native
         elif re.search('[a-z]', word, re.I):
-            lang = 'ur-Latn' if roman else language if not mixed and language != 'auto' else 'en'
+            if roman:
+                lang = 'ur-Latn'
+            elif not mixed and language in ('ur','sd'):
+                lang = 'unsupported'
+            else:
+                lang = 'en'
         else:
             lang = groups[-1][0] if groups else native if mixed else 'en'
         if groups and groups[-1][0] == lang:
@@ -82,13 +87,11 @@ def sentences(tokens):
         yield buf.strip()
 
 
-def pause(line, style, index, breath_every):
+def pause(line, style, index, breath_every, base=120):
+    adjustment = (STYLES.get(style, 200) - 200) // 2
+    punctuation = 80 if line.endswith(('…','...')) else 30 if line.endswith(('?', '؟')) else 0
     extra = 120 if breath_every and index % breath_every == 0 else 0
-    if line.endswith(('…','...')):
-        return 480 + extra
-    if line.endswith(('?', '؟')):
-        return 320 + extra
-    return STYLES.get(style, 200) + extra
+    return max(60, min(800, base + adjustment + punctuation + extra))
 
 
 def meeting(participants, reports, notes):

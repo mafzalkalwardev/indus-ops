@@ -6,6 +6,7 @@ export function registerAdaptive(
   requireOwner: RequestHandler,
   root: string,
   key: Buffer,
+  invalidateWorkspace?: (workspace: string) => void,
 ) {
   const open = (workspace: string) => openIntelligence(root, workspace, key);
   app.use(["/api/owner/adaptive", "/api/owner/survey"], (_req, res, next) => {
@@ -100,7 +101,10 @@ export function registerAdaptive(
             throw Error();
         }
       }
-      res.json({ result: execute() ?? null });
+      const result = execute();
+      if (["save","remove","consolidate","feedback","decide","revert","review","rollback","shareSurvey","deleteSurvey"].includes(action))
+        invalidateWorkspace?.(workspace);
+      res.json({ result: result ?? null });
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
         res

@@ -13,6 +13,8 @@ export function registerVoiceRoutes(app: Express, deps: {
   db: Sqlite;
   root: string;
   ownerKey: Buffer;
+  runtime?: ReturnType<typeof import('./live').createLiveRuntime>;
+  session: (req: Request) => string;
   requireUser: (req: Request, res: Response, next: NextFunction) => void;
 }): void {
   ensureOwner(deps.db);
@@ -22,7 +24,8 @@ export function registerVoiceRoutes(app: Express, deps: {
 
   app.get('/api/voice', deps.requireUser, (_req, res) => {
     const health = deps.voice.health();
-    res.json({
+    res.set('Cache-Control','no-store').json({
+      live: Boolean(deps.runtime),
       health: {
         kokoroReady: health.kokoroReady,
         commanderReferenceReady: health.commanderReferenceReady,
@@ -48,9 +51,9 @@ export function registerVoiceRoutes(app: Express, deps: {
   app.post('/api/voice/settings', deps.requireUser, (req, res) => {
     const body = req.body || {};
     const settings = deps.voice.updateSettings({
-      speed: Number(body.speed),
-      pauseMs: Number(body.pauseMs),
-      breathEvery: Number(body.breathEvery),
+      speed: body.speed === undefined ? undefined : Number(body.speed),
+      pauseMs: body.pauseMs === undefined ? undefined : Number(body.pauseMs),
+      breathEvery: body.breathEvery === undefined ? undefined : Number(body.breathEvery),
       language: body.language,
       handsFree: body.handsFree === true,
       commanderVoice: body.commanderVoice,
@@ -61,7 +64,7 @@ export function registerVoiceRoutes(app: Express, deps: {
     res.json(settings);
   });
 
-  function speakInput(req: Request, onChunk?: (chunk: unknown) => void, onStart?: (id: string) => void) {
+  function speakInput(req: Request, signal: AbortSignal, onChunk?: (chunk: unknown) => void, onStart?: (id: string) => void) {
     return {
       agent: String(req.body?.agent || ''),
       text: String(req.body?.text || ''),
@@ -69,18 +72,33 @@ export function registerVoiceRoutes(app: Express, deps: {
       priority: req.body?.priority === 'owner' ? 0 : undefined,
       onChunk,
       onStart,
+      signal,
     };
   }
 
   function rememberSpeech(agent: string, text: string, reason: string): void {
+    if (deps.runtime) return;
     recordTurn(deps.db, { agent, role: 'owner', text, detail: 'typed' });
     recordTurn(deps.db, { agent, role: 'agent', text: reason || 'No speech.', detail: 'reply' });
+  }
+
+  function speechAbort(req: Request, res: Response) {
+    const controller = new AbortController();
+    const untrack = deps.runtime?.track(deps.session(req), controller);
+    res.on('close', () => controller.abort());
+    res.on('close', () => untrack?.());
+    controller.signal.addEventListener('abort', () => {
+      if (!res.writableEnded) res.destroy();
+    }, {once:true});
+    return controller.signal;
   }
 
   app.post('/api/voice/speak', deps.requireUser, async (req, res) => {
     try {
       const text = String(req.body?.text || '');
-      const result = await deps.voice.speak(speakInput(req));
+      res.set('Cache-Control','no-store');
+      const result = await deps.voice.speak(speakInput(req, speechAbort(req, res)));
+      if (res.destroyed) return;
       rememberSpeech(String(req.body?.agent || result.agent), text, result.reason);
       res.json(result);
     } catch (error) {
@@ -90,14 +108,19 @@ export function registerVoiceRoutes(app: Express, deps: {
 
   app.post('/api/voice/speak/stream', deps.requireUser, async (req, res) => {
     res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
-    res.setHeader('cache-control', 'no-cache');
+    res.setHeader('cache-control', 'no-store');
+    res.setHeader('x-accel-buffering', 'no');
+    const signal = speechAbort(req,res);
     try {
       const text = String(req.body?.text || '');
-      const result = await deps.voice.speak(speakInput(req, (chunk) => {
+      const result = await deps.voice.speak(speakInput(req, signal, (chunk) => {
+        if (signal.aborted) return;
+        if (res.writableLength > 4_000_000) { res.destroy(); return; }
         res.write(`${JSON.stringify({ type: 'chunk', chunk })}\n`);
       }, (id) => {
         res.write(`${JSON.stringify({ type: 'start', id })}\n`);
       }));
+      if (res.destroyed) return;
       rememberSpeech(String(req.body?.agent || result.agent), text, result.reason);
       res.write(`${JSON.stringify({ type: 'done', id: result.id, agent: result.agent, spoken: result.spoken, cancelled: result.cancelled, reason: result.reason })}\n`);
       res.end();

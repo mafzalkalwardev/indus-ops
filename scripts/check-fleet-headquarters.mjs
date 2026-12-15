@@ -157,9 +157,10 @@ try {
   const fixture = join(home, "fixture-synth");
   await writeFile(fixture, `#!/usr/bin/env python3
 import base64, io, json, math, os, struct, sys, wave
+print(json.dumps(dict(type="ready", engine=sys.argv[-2])), flush=True)
 for line in sys.stdin:
     job = json.loads(line)
-    assert job["exact"]
+    assert job["agent"] == "audition" and job["language"] == "en"
     with open(os.path.join(os.environ["HOME"], "fixture-voices"), "a") as log:
         log.write(job["voice"] + chr(10))
     buf = io.BytesIO()
@@ -167,7 +168,7 @@ for line in sys.stdin:
         wav.setparams((1, 2, 8000, 0, "NONE", ""))
         wav.writeframes(b"".join(struct.pack("<h", int(700 * math.sin(i / 10))) for i in range(8000)))
     marker = {"requestId": job["requestId"]}
-    print(json.dumps(dict(marker, type="audio", voice=job["voice"], wav=base64.b64encode(buf.getvalue()).decode())), flush=True)
+    print(json.dumps(dict(marker, type="audio", agent=job["agent"], durationMs=1000, voice=job["voice"], wav=base64.b64encode(buf.getvalue()).decode())), flush=True)
     print(json.dumps(dict(marker, type="done")), flush=True)
 `, { mode: 0o700 });
   const fakeAssets = join(home, "synthetic-assets-marker");

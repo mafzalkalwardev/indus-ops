@@ -118,3 +118,6 @@ Native ARM64, real systemd, the installed production tree and ACLs, live credent
 - **Fleet/UI**. Start with the private source archive and a separate worktree based on the integration branch. Reconcile the fullscreen and animation changes against the headquarters assets, then rerun the navigation check at all three viewports.
 - **Voice/AI**. Review the recovered adapter separately, then test adapter and lab independently with explicitly approved existing assets. Verify Nicole audition and Commander Chatterbox by their actual output paths. Measure cold/warm latency, RTF and RSS on the accepted ARM64 hardware. A synthetic microphone or WAV cannot establish neural quality.
 - **Release/QA**. Use the recovered integration commit and synthetic backups to repeat the release and rollback transaction on native Ubuntu ARM64. Validate native SQLite/esbuild, ACL expectations, unchanged keys and databases, and all 20 health checks. Review the privileged release boundary in [Order 002](ORDER_002.md) before running any checks that load installed packages as root.
+
+
+Order 003 continues the local speech work in [the Finalization 003 handoff](FINALIZATION_003.md). Its draft uses this tested checkpoint and keeps the production-source and native acceptance gates open.

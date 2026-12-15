@@ -1341,6 +1341,76 @@ function boardroom() {
   const minutes = el("minutes"), speaker = el("speaker"), next = el("nextSpeaker");
   const workspace = el("boardWorkspace"), evidence = el("boardEvidence");
   let thread, agenda, pinnedEvidence, queue = [], paused = false, busy = false, last = [];
+  let fleetSpeech;
+  const fleetPanel = document.createElement("article");
+  fleetPanel.hidden = true;
+  fleetPanel.className = "hq";
+  fleetPanel.innerHTML = '<h2>Fleet speech</h2><label>Mission ID <input id="speechMission" type="number" min="1"></label>' +
+    btn("loadSpeech", "Find briefings") + '<div id="pendingSpeech"></div>' +
+    btn("allowSpeech", "Allow selected briefings") + '<p id="speechStatus" role="status"></p>' +
+    '<meter id="speechLevel" aria-label="Audio level" max="0.25" value="0"></meter><div id="speechTranscript"></div>';
+  minutes.closest("article").after(fleetPanel);
+  let selectedMission, speechBusy = false;
+  optional("/api/voice").then(async voice => {
+    if (!voice?.live || !fleetPanel.isConnected) return;
+    const { LiveSession } = await import("/api/voice/live/client.mjs");
+    if (!fleetPanel.isConnected) return;
+    const state = el("speechStatus"), level = el("speechLevel");
+    const allow = el("allowSpeech"), pending = el("pendingSpeech"), transcript = el("speechTranscript");
+    fleetSpeech = new LiveSession(csrf, event => {
+      if (event.type === "playing") {
+        level.value = event.amplitude || 0;
+        if (event.active) state.textContent = "Playing · " + event.agent;
+      } else if (event.type === "sentence") {
+        transcript.insertAdjacentHTML("beforeend", row(event.agent,event.text));
+      } else if (event.type === "unavailable") {
+        transcript.insertAdjacentHTML("beforeend", row("Text only", event.model + " unavailable"));
+      } else if (event.type === "error") {
+        state.textContent = event.reason;
+      } else if (event.type === "playback") {
+        state.textContent = "Briefing outcome · " + event.outcome;
+      }
+    }, () => ({agent:"commander", professional:true}));
+    fleetPanel.hidden = false;
+    allow.disabled = true;
+    el("speechMission").oninput = () => { selectedMission = undefined; allow.disabled = true; pending.replaceChildren(); };
+    el("loadSpeech").onclick = async () => {
+      const mission = Number(el("speechMission").value);
+      if (!Number.isSafeInteger(mission) || mission < 1) return;
+      allow.disabled = true;
+      pending.replaceChildren();
+      const result = await optional("/api/voice/live/fleet/" + mission);
+      if (!fleetPanel.isConnected || Number(el("speechMission").value) !== mission) return;
+      selectedMission = mission;
+      for (const speaker of result?.speakers || []) {
+        const label = document.createElement("label");
+        const select = document.createElement("input");
+        select.type = "checkbox";
+        select.value = speaker.agent;
+        label.append(select, speaker.name + " · " + speaker.verified + " verified steps");
+        pending.append(label);
+      }
+      allow.disabled = !result?.speakers.length;
+      state.textContent = result?.speakers.length ? "Select up to five speakers. Commander opens the round."
+        : "No verified specialist briefings.";
+      if (result?.recent.length) state.textContent += " Last round · " + result.recent[0].state;
+    };
+    allow.onclick = async () => {
+      const participants = [...pending.querySelectorAll("input:checked")].map(input => input.value);
+      if (paused || speechBusy || !selectedMission || participants.length < 1 || participants.length > 5) return;
+      allow.disabled = true;
+      speechBusy = true;
+      transcript.replaceChildren();
+      state.textContent = "Preparing briefing";
+      try {
+        await fleetSpeech.turn({participants,mission:selectedMission});
+      } finally {
+        speechBusy = false;
+        allow.disabled = !selectedMission || !pending.querySelector("input");
+      }
+    };
+  }).catch(report);
+  leave = () => fleetSpeech?.dispose();
   const endpoint = () => "/api/fleet/" + workspace.value + "/messages";
   const requestIds = new Map();
   const write = (target, text, kind, requestId = crypto.randomUUID()) => post(endpoint(), {
@@ -1398,6 +1468,7 @@ function boardroom() {
   };
   el("interrupt").onclick = e => {
     paused = !paused;
+    if (paused) fleetSpeech?.interrupt();
     e.target.textContent = paused ? "Resume" : "Interrupt";
     speaker.textContent = paused ? "Owner has the floor. Existing read-only reviews may finish." : "Invitations resumed.";
     updateNext();

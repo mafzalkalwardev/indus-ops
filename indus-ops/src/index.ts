@@ -32,7 +32,7 @@ import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverO
 import { fleetIdentity } from './fleet-auth';
 import { escapeHtml, forwardHeaders, isBotId, publicTarget } from './proxy-policy';
 import { hubPage } from './page';
-import { LiveQueue, liveSynth, registerLive } from './live';
+import { createLiveRuntime, registerLive } from './live';
 import { registerVoiceRoutes } from './voice-routes';
 import { engineKey, intelligenceRoot, registerIntelligence } from './intelligence-routes';
 
@@ -51,11 +51,9 @@ db.exec(`
 `);
 
 const ownerKey = loadKey(env.INDUS_OWNER_KEY, dataDir);
-const liveQueue = env.INDUS_LIVE_VOICE === '1' ? new LiveQueue() : undefined;
-const voice = createVoiceService({
-  paths: defaultVoicePaths(env), maxConcurrent: 1, maxQueue: 8,
-  synth: liveQueue && env.INDUS_LIVE_EXACT_SYNTH === '1' ? liveSynth(liveQueue) : undefined,
-});
+const speech = env.INDUS_LIVE_VOICE === '1' ? createLiveRuntime() : undefined;
+const voice = createVoiceService({ paths: defaultVoicePaths(env), maxConcurrent: 1, maxQueue: 8,
+  managed: Boolean(speech), synth:speech?.synth });
 const token = env.INDUS_BOT_TOKEN || 'dev-bot-token';
 const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
 const host = loopbackHost(env.HOST);
@@ -446,8 +444,13 @@ app.post('/api/login', async (req, res) => {
 
 app.post('/api/logout', requireUser, (req, res) => {
   const user = sessionOf(req);
-  if (user) db.prepare(`DELETE FROM sessions WHERE id = ?`).run(user.sid);
-  conversations.stopVoice();
+  if (user) {
+    db.prepare(`DELETE FROM sessions WHERE id = ?`).run(user.sid);
+    speech?.stopSession(user.sid);
+    stopFleetSession?.(user.sid);
+    conversations.stopVoice();
+  }
+  res.clearCookie('indus.sid', {path:'/', httpOnly:true, sameSite:'lax', secure: env.COOKIE_SECURE === '1'});
   res.json({ ok: true });
 });
 
@@ -581,10 +584,12 @@ const repoRoot = env.INDUS_ROOT
     ? process.cwd()
     : path.resolve(process.cwd(), '..');
 // One encrypted store per workspace: the Personality tab and the adaptive API share it.
-registerAdaptive(app, requireUser, intelligenceRoot(dataDir), engineKey(ownerKey));
-registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
-registerIntelligence(app, { ownerKey, dataDir, requireUser });
-if (liveQueue) registerLive(app, requireUser, db, liveQueue);
+registerAdaptive(app, requireUser, intelligenceRoot(dataDir), engineKey(ownerKey), speech?.invalidateWorkspace);
+registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser,
+  runtime:speech, session:req => cookie(req) });
+registerIntelligence(app, { ownerKey, dataDir, requireUser, invalidateWorkspace:speech?.invalidateWorkspace });
+const stopFleetSession = speech ? registerLive(app, requireUser, db, speech,
+  {session:cookie, root:intelligenceRoot(dataDir), key:engineKey(ownerKey)}) : undefined;
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');
@@ -605,7 +610,7 @@ app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
 app.get('/', (_req, res) => res.type('html').send(hubPage()));
 app.use(jsonErrors('indus-ops'));
 
-app.listen(port, host, () => {
+const server = app.listen(port, host, () => {
   console.log(`INDUS Ops hub on http://${host}:${port}`);
   reclaimDispatches(db);
   setInterval(() => {
@@ -622,3 +627,13 @@ app.listen(port, host, () => {
     });
   }, 30_000).unref?.();
 });
+
+if (speech) {
+  const shutdown = async () => {
+    server.close();
+    server.closeAllConnections();
+    await speech.close();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+}
