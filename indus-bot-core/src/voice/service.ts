@@ -162,15 +162,15 @@ export function createVoiceService(options: {
     });
   }
 
-  async function render(agent: AgentVoice, text: string, mood: Mood, signal: AbortSignal, onChunk?: (chunk: VoiceChunk) => void): Promise<SpeakResult> {
+  async function render(agent: AgentVoice, text: string, mood: Mood, signal: AbortSignal, onChunk?: (chunk: VoiceChunk) => void, registeredOnly = false): Promise<SpeakResult> {
     const status = options.paths ? probeVoiceAssets(options.paths) : probeVoiceAssets();
     const plan = planDelivery(text, settings, mood, status.expressiveTokens, settings.language);
     const chunks: VoiceChunk[] = [];
     let spoken = false;
-    const englishReady = agent.engine === 'chatterbox-nano' ? status.commanderReferenceReady : (status.kokoroReady || status.piperReady);
+    const englishReady = agent.engine === 'chatterbox-nano' ? status.commanderReferenceReady : (status.kokoroReady || (!registeredOnly && status.piperReady));
     const missingFiles = agent.engine === 'chatterbox-nano'
       ? 'The accepted AFZAL V2 reference is not available on this machine.'
-      : 'Kokoro and Piper are not available on this machine.';
+      : registeredOnly ? 'The registered Kokoro voice is unavailable.' : 'Kokoro and Piper are not available on this machine.';
     let reason = !englishReady
       ? missingFiles
       : options.synth
@@ -178,7 +178,7 @@ export function createVoiceService(options: {
         : 'The speech files are on this machine, but no synthesizer is configured.';
     const engine: SpeakResult['engine'] = agent.engine === 'chatterbox-nano'
       ? 'chatterbox-nano'
-      : status.kokoroReady ? 'kokoro' : status.piperReady ? 'piper' : 'none';
+      : status.kokoroReady ? 'kokoro' : !registeredOnly && status.piperReady ? 'piper' : 'none';
     if (agent.engine === 'kokoro' || engine === 'kokoro') kokoro();
     const synth = options.synth;
     const synthEngine: 'chatterbox-nano' | 'kokoro' | 'piper' = engine === 'piper' || engine === 'chatterbox-nano' ? engine : 'kokoro';
@@ -277,7 +277,7 @@ export function createVoiceService(options: {
       return this.settings();
     },
     history() { return history.map((item) => ({ id: item.id, agent: item.agent, spoken: item.spoken, reason: item.reason, durationMs: item.durationMs })); },
-    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; onChunk?: (chunk: VoiceChunk) => void; onStart?: (id: string) => void }) {
+    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; registeredOnly?: boolean; onChunk?: (chunk: VoiceChunk) => void; onStart?: (id: string) => void }) {
       const base = voiceFor(input.agent);
       const agent = base ? spokenVoice(base) : null;
       if (!agent) return Promise.reject(new Error('Unknown agent voice.'));
@@ -294,7 +294,7 @@ export function createVoiceService(options: {
         abort,
         resolve: () => undefined,
         run: async () => {
-          const result = await render(agent, text, input.mood || 'professional', abort.signal, input.onChunk);
+          const result = await render(agent, text, input.mood || 'professional', abort.signal, input.onChunk, input.registeredOnly);
           result.id = id;
           return result;
         },

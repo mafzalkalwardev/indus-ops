@@ -14,6 +14,15 @@ def turn(job, emit):
     start = time.perf_counter()
     def elapsed():
         return round((time.perf_counter()-start)*1000, 3)
+    if job.get('exact'):
+        voice = job['voice']
+        required = voice if voice in ('nicole-v2', 'afzal-v2') else 'kokoro'
+        if required not in rt.manifest():
+            emit(type='unavailable', model=required)
+            return
+        data, identity = rt.synth('en', job['text'], voice, speed=job['speed'])
+        emit(type='audio', voice=identity, wav=base64.b64encode(data).decode('ascii'))
+        return
     lang = job.get('language','auto')
     if job.get('warm'):
         for name, load in [('asr',rt.recognizer),('llm',rt.assistant),('nano',rt.nano),('kokoro',rt.kokoro)]:

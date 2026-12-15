@@ -150,7 +150,7 @@ def prompt_file(data):
             yield str(path)
 
 
-def synth(lang, text, voice):
+def synth(lang, text, voice, speed=1.0):
     import numpy as np
     if lang != 'en':
         # Operator-provisioned native ONNX Piper voice, never an English substitute.
@@ -172,7 +172,7 @@ def synth(lang, text, voice):
             samples = model.generate(text, audio_prompt_path=ref).detach().cpu().numpy()
             rate = model.sr
     else:
-        samples, rate = kokoro().create(text, voice=voice, speed=1.0, lang='en-us')
+        samples, rate = kokoro().create(text, voice=voice, speed=speed, lang='en-us')
     out = io.BytesIO()
     with wave.open(out,'wb') as f:
         f.setparams((1,2,rate,0,'NONE',''))

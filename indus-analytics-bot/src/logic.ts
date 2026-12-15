@@ -25,7 +25,7 @@ export function ensure(db: TaskContext['db']) {
   )`);
 }
 
-export async function run(ctx: TaskContext): Promise<TaskResult> {
+export async function run(ctx: TaskContext, fleetSite?: string): Promise<TaskResult> {
   ensure(ctx.db);
   if (ctx.task === 'instruct') return { summary: 'Analytics stores paths and a daily hash, never a raw IP.' };
   const file = String(ctx.settings.nginxLog || '');
@@ -44,5 +44,11 @@ export async function run(ctx: TaskContext): Promise<TaskResult> {
     }
   }
   const rows = ctx.db.prepare(`SELECT path, referrer, day FROM hits WHERE day = ?`).all(ctx.now.toISOString().slice(0, 10)) as { path: string; referrer: string; day: string }[];
+  // A configured site binds this aggregate to the hub's trusted business workspace.
+  if (fleetSite && !ctx.dryRun) {
+    const utcDay = ctx.now.toISOString().slice(0, 10);
+    const count = Number(ctx.db.prepare("SELECT COUNT(*) FROM hits WHERE day=? AND site=?").pluck().get(utcDay, fleetSite));
+    if (count > 0) await ctx.emit?.('analytics.rollup', { count, utcDay });
+  }
   return { summary: `${rows.length} hits today. Imported ${imported} log lines.`, details: { top: rollup(rows).slice(0, 8) } };
 }

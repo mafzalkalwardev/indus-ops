@@ -1,3 +1,4 @@
+import { registerFleetConversations } from './fleet-conversations';
 import { registerAssessments } from './assessment-routes';
 import { registerDaily } from './daily';
 import { missionReport, registerOperations } from './operations';
@@ -31,7 +32,7 @@ import { acceptEvent, opsFlag, reclaimDispatches, recordDispatchResult, recoverO
 import { fleetIdentity } from './fleet-auth';
 import { escapeHtml, forwardHeaders, isBotId, publicTarget } from './proxy-policy';
 import { hubPage } from './page';
-import { registerLive } from './live';
+import { LiveQueue, liveSynth, registerLive } from './live';
 import { registerVoiceRoutes } from './voice-routes';
 import { engineKey, intelligenceRoot, registerIntelligence } from './intelligence-routes';
 
@@ -50,7 +51,11 @@ db.exec(`
 `);
 
 const ownerKey = loadKey(env.INDUS_OWNER_KEY, dataDir);
-const voice = createVoiceService({ paths: defaultVoicePaths(env), maxConcurrent: 1, maxQueue: 8 });
+const liveQueue = env.INDUS_LIVE_VOICE === '1' ? new LiveQueue() : undefined;
+const voice = createVoiceService({
+  paths: defaultVoicePaths(env), maxConcurrent: 1, maxQueue: 8,
+  synth: liveQueue && env.INDUS_LIVE_EXACT_SYNTH === '1' ? liveSynth(liveQueue) : undefined,
+});
 const token = env.INDUS_BOT_TOKEN || 'dev-bot-token';
 const ssoSecret = env.INDUS_SSO_SECRET || 'dev-sso-secret';
 const host = loopbackHost(env.HOST);
@@ -442,6 +447,7 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/logout', requireUser, (req, res) => {
   const user = sessionOf(req);
   if (user) db.prepare(`DELETE FROM sessions WHERE id = ?`).run(user.sid);
+  conversations.stopVoice();
   res.json({ ok: true });
 });
 
@@ -454,6 +460,13 @@ function requireUser(req: express.Request, res: express.Response, next: express.
 }
 
 registerOperations(app, db, requireUser);
+const conversations = registerFleetConversations(app, db, ownerKey, env, requireUser, voice, async () => {
+  const fleet = (await fleetState()).filter(s => s.status && s.status !== 'offline');
+  if (!fleet.length) return undefined;
+  return { online: fleet.length, checked: fleet.length, running: fleet.filter(s => s.status === 'running').length,
+    warning: fleet.filter(s => s.status === 'error').length,
+    pending: fleet.reduce((count, s) => count + s.pendingApprovals, 0) };
+});
 registerDaily(app, db, requireUser);
 const assessments = registerAssessments(app, db, requireUser, env, ownerKey);
 
@@ -532,6 +545,7 @@ app.post('/api/control', requireUser, async (req, res) => {
   if (action === 'stop') {
     setOpsFlag(db, 'emergency', '1');
     assessments.interrupt();
+    conversations.stopVoice();
     return res.json({ emergency: true });
   }
   if (action === 'clear') {
@@ -570,7 +584,7 @@ const repoRoot = env.INDUS_ROOT
 registerAdaptive(app, requireUser, intelligenceRoot(dataDir), engineKey(ownerKey));
 registerVoiceRoutes(app, { voice, db, root: repoRoot, ownerKey, requireUser });
 registerIntelligence(app, { ownerKey, dataDir, requireUser });
-if (env.INDUS_LIVE_VOICE === '1') registerLive(app, requireUser, db);
+if (liveQueue) registerLive(app, requireUser, db, liveQueue);
 
 app.post('/api/missions/:id/cancel', requireUser, async (req, res) => {
   const result = cancelWorkflow(db, Number(req.params.id), 'owner');

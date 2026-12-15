@@ -9,4 +9,4 @@ export { applyPronunciation, DEFAULT_PRONUNCIATIONS } from './pronounce';
 export { defaultVoicePaths, probeVoiceAssets } from './assets';
 export type { VoicePaths } from './assets';
 export { createVoiceService, kokoroLoadCount, resetVoiceRuntime } from './service';
-export type { SpeakResult, VoiceChunk } from './service';
+export type { SpeakResult, VoiceChunk, Synth } from './service';

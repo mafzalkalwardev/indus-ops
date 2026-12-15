@@ -144,7 +144,7 @@ try {
   await click("append");
   await click("gate");
   await click("validate");
-  assert.match(await p.innerText("#dry"), /Dry run only/);
+  await p.locator("#dry").getByText(/Dry run only/).waitFor();
   p.once("dialog", (d) => d.accept());
   await click("schedule");
   await p.getByText(/Preview saved ·/).waitFor();
