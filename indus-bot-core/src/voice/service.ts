@@ -11,6 +11,7 @@ export type SynthRequest = {
   engine: 'chatterbox-nano' | 'kokoro' | 'piper';
   speed: number;
   signal: AbortSignal;
+  priority?: number;
 };
 
 export type Synth = (request: SynthRequest) => Promise<Buffer>;
@@ -47,8 +48,8 @@ type Job = {
 };
 
 const DEFAULT_SETTINGS: DeliverySettings & { language: 'auto' | 'en' | 'ur' | 'sd'; handsFree: boolean; commanderVoice: string } = {
-  speed: 1,
-  pauseMs: 220,
+  speed: 1.10,
+  pauseMs: 120,
   breathEvery: 0,
   language: 'auto',
   handsFree: false,
@@ -70,6 +71,7 @@ export function createVoiceService(options: {
   synth?: Synth;
   maxConcurrent?: number;
   maxQueue?: number;
+  managed?: boolean;
 } = {}) {
   const maxConcurrent = options.maxConcurrent ?? 1;
   const maxQueue = options.maxQueue ?? 8;
@@ -153,7 +155,7 @@ export function createVoiceService(options: {
     if (queue.length >= maxQueue) return Promise.reject(new Error('Voice queue is full.'));
     return new Promise((resolve) => {
       job.resolve = (result) => {
-        history.unshift(result);
+        history.unshift(options.managed ? {...result, chunks: []} : result);
         history.splice(20);
         resolve(result);
       };
@@ -162,15 +164,16 @@ export function createVoiceService(options: {
     });
   }
 
-  async function render(agent: AgentVoice, text: string, mood: Mood, signal: AbortSignal, onChunk?: (chunk: VoiceChunk) => void): Promise<SpeakResult> {
+  async function render(agent: AgentVoice, text: string, mood: Mood, signal: AbortSignal, priority: number, onChunk?: (chunk: VoiceChunk) => void, registeredOnly = false): Promise<SpeakResult> {
     const status = options.paths ? probeVoiceAssets(options.paths) : probeVoiceAssets();
-    const plan = planDelivery(text, settings, mood, status.expressiveTokens, settings.language);
+    const plan = planDelivery(text, settings, mood, status.expressiveTokens, settings.language, options.managed ? 155 : undefined);
     const chunks: VoiceChunk[] = [];
     let spoken = false;
-    const englishReady = agent.engine === 'chatterbox-nano' ? status.commanderReferenceReady : (status.kokoroReady || status.piperReady);
+    let unavailable = false;
+    const englishReady = Boolean(options.managed) || (agent.engine === 'chatterbox-nano' ? status.commanderReferenceReady : (status.kokoroReady || (!registeredOnly && status.piperReady)));
     const missingFiles = agent.engine === 'chatterbox-nano'
       ? 'The accepted AFZAL V2 reference is not available on this machine.'
-      : 'Kokoro and Piper are not available on this machine.';
+      : registeredOnly ? 'The registered Kokoro voice is unavailable.' : 'Kokoro and Piper are not available on this machine.';
     let reason = !englishReady
       ? missingFiles
       : options.synth
@@ -178,7 +181,7 @@ export function createVoiceService(options: {
         : 'The speech files are on this machine, but no synthesizer is configured.';
     const engine: SpeakResult['engine'] = agent.engine === 'chatterbox-nano'
       ? 'chatterbox-nano'
-      : status.kokoroReady ? 'kokoro' : status.piperReady ? 'piper' : 'none';
+      : options.managed || status.kokoroReady ? 'kokoro' : !registeredOnly && status.piperReady ? 'piper' : 'none';
     if (agent.engine === 'kokoro' || engine === 'kokoro') kokoro();
     const synth = options.synth;
     const synthEngine: 'chatterbox-nano' | 'kokoro' | 'piper' = engine === 'piper' || engine === 'chatterbox-nano' ? engine : 'kokoro';
@@ -192,7 +195,7 @@ export function createVoiceService(options: {
         return { id: '', agent: agent.agent, voiceId: agent.voiceId, engine, cancelled: true, spoken, reason: 'Cancelled.', chunks, stripped: plan.stripped, withheld: plan.withheld, durationMs: chunks.reduce((sum, chunk) => sum + chunk.durationMs, 0) };
       }
       if (piece.kind === 'silence') {
-        if (!englishReady || !synth) continue;
+        if (!englishReady || !synth || (options.managed && !spoken)) continue;
         const wav = silenceFor(piece.pauseMs);
         push({ seq: seq++, kind: 'silence', text: '', wavBase64: wav.toString('base64'), durationMs: piece.pauseMs });
         continue;
@@ -213,18 +216,28 @@ export function createVoiceService(options: {
         cache.delete(key);
         cache.set(key, wav);
       } else {
-        wav = await synth({ text: spokenText, voiceId: agent.voiceId, engine: synthEngine, speed: piece.speed, signal });
+        try {
+          wav = await synth({ text: spokenText, voiceId: agent.voiceId, engine: synthEngine, speed: piece.speed, signal, priority });
+        } catch (error) {
+          if (!options.managed && !signal.aborted) throw error;
+          if (signal.aborted) break;
+          unavailable = true;
+          reason = 'Voice model unavailable. Showing text only.';
+          push({ seq: seq++, kind: 'withheld', text: piece.text, wavBase64: '', durationMs: 0 });
+          continue;
+        }
         if (signal.aborted) {
           return { id: '', agent: agent.agent, voiceId: agent.voiceId, engine, cancelled: true, spoken, reason: 'Cancelled.', chunks, stripped: plan.stripped, withheld: plan.withheld, durationMs: chunks.reduce((sum, chunk) => sum + chunk.durationMs, 0) };
         }
         cacheMisses += 1;
-        rememberWav(key, wav);
+        if (!options.managed) rememberWav(key, wav);
       }
       spoken = true;
       reason = 'Spoke with the configured engine.';
       push({ seq: seq++, kind: 'speech', text: spokenText, wavBase64: wav.toString('base64'), durationMs: wavDurationMs(wav) });
     }
-    if (spoken && plan.withheld.length) reason = 'English spans were spoken. Urdu or Sindhi spans were not sent to an English voice.';
+    if (spoken && unavailable) reason = 'Some speech was unavailable. See the withheld text.';
+    else if (spoken && plan.withheld.length) reason = 'English spans were spoken. Urdu or Sindhi spans were not sent to an English voice.';
     else if (spoken) reason = 'Spoke with the configured engine.';
     else if (plan.withheld.length && englishReady && synth) reason = 'Urdu or Sindhi spans were not sent to an English voice.';
     return {
@@ -232,9 +245,9 @@ export function createVoiceService(options: {
       agent: agent.agent,
       voiceId: agent.voiceId,
       engine,
-      cancelled: false,
+      cancelled: signal.aborted,
       spoken,
-      reason,
+      reason: signal.aborted ? 'Cancelled.' : reason,
       chunks,
       stripped: plan.stripped,
       withheld: plan.withheld,
@@ -250,9 +263,9 @@ export function createVoiceService(options: {
     updateSettings(patch: Partial<typeof settings> & { voices?: Record<string, string>; dictionary?: Pronunciation[] }, nextDictionary?: Pronunciation[]) {
       settings = {
         ...settings,
-        speed: clamp(patch.speed ?? settings.speed, 0.8, 1.3),
-        pauseMs: Math.round(clamp(patch.pauseMs ?? settings.pauseMs, 80, 800)),
-        breathEvery: Math.round(clamp(patch.breathEvery ?? settings.breathEvery, 0, 6)),
+        speed: clamp(finiteOr(patch.speed, settings.speed), 0.8, 1.3),
+        pauseMs: Math.round(clamp(finiteOr(patch.pauseMs, settings.pauseMs), 80, 800)),
+        breathEvery: Math.round(clamp(finiteOr(patch.breathEvery, settings.breathEvery), 0, 6)),
         language: patch.language === 'auto' || patch.language === 'en' || patch.language === 'ur' || patch.language === 'sd' ? patch.language : settings.language,
         handsFree: patch.handsFree === undefined ? settings.handsFree : patch.handsFree === true,
         commanderVoice: AFZAL_V2,
@@ -277,14 +290,13 @@ export function createVoiceService(options: {
       return this.settings();
     },
     history() { return history.map((item) => ({ id: item.id, agent: item.agent, spoken: item.spoken, reason: item.reason, durationMs: item.durationMs })); },
-    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; onChunk?: (chunk: VoiceChunk) => void; onStart?: (id: string) => void }) {
+    speak(input: { agent: string; text: string; mood?: Mood; priority?: number; registeredOnly?: boolean; onChunk?: (chunk: VoiceChunk) => void; onStart?: (id: string) => void; signal?: AbortSignal }) {
       const base = voiceFor(input.agent);
       const agent = base ? spokenVoice(base) : null;
       if (!agent) return Promise.reject(new Error('Unknown agent voice.'));
       const text = String(input.text || '').trim();
       if (!text || text.length > 2000) return Promise.reject(new Error('Speech needs 1 to 2000 characters.'));
       const id = randomBytes(8).toString('hex');
-      input.onStart?.(id);
       const abort = new AbortController();
       const priority = input.priority ?? (input.agent === 'commander' ? 1 : 2);
       const job: Job = {
@@ -294,12 +306,16 @@ export function createVoiceService(options: {
         abort,
         resolve: () => undefined,
         run: async () => {
-          const result = await render(agent, text, input.mood || 'professional', abort.signal, input.onChunk);
+          const result = await render(agent, text, input.mood || 'professional', abort.signal, priority, input.onChunk, input.registeredOnly);
           result.id = id;
           return result;
         },
       };
-      return enqueue(job);
+      if (input.signal?.aborted) abort.abort();
+      const forwardAbort = () => { this.cancel(id); };
+      input.signal?.addEventListener('abort', forwardAbort, {once:true});
+      input.onStart?.(id);
+      return enqueue(job).finally(() => input.signal?.removeEventListener('abort', forwardAbort));
     },
     cancel(id = ''): boolean {
       const target = id || [...running.values()][0]?.id || queue[0]?.id || '';
@@ -321,4 +337,8 @@ export function createVoiceService(options: {
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }

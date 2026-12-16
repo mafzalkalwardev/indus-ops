@@ -186,16 +186,20 @@ export function hubPage(): string {
   <div id="app"></div>
   <script>
     let csrf = '';
+    let loggingOut = false;
     let pendingCount = 0;
     let timer = 0;
     const app = document.getElementById('app');
     function esc(v){return String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
     async function api(path, opts){
+      const sessionAtRequest = csrf;
       const headers = Object.assign({'content-type':'application/json'}, (opts&&opts.headers)||{});
       if (csrf && opts && opts.method && opts.method !== 'GET') headers['x-csrf-token'] = csrf;
       const res = await fetch(path, Object.assign({}, opts, { headers }));
       const data = await res.json().catch(()=>{ throw new Error("Service unavailable"); });
-      if (res.status===401 && el('out')) { leave(); clearInterval(timer); csrf=''; auth(false); }
+      if (res.status===401 && !loggingOut && csrf===sessionAtRequest && el('out')) {
+        leave(); clearInterval(timer); csrf=''; auth(false);
+      }
       if (!res.ok) { const err = new Error(data.error || res.statusText); err.status = res.status; throw err; }
       return data;
     }
@@ -206,6 +210,17 @@ export function hubPage(): string {
     window.addEventListener('unhandledrejection', event => report(event.reason));
     function badge(){ return pendingCount ? '<span class="count">'+pendingCount+'</span>' : ''; }
     let leave = () => {};
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel('indus-owner-session');
+      channel.onmessage = ({data}) => {
+        if (data !== 'signed-out') return;
+        leave();
+        clearInterval(timer);
+        csrf = '';
+        auth(false);
+      };
+    }
+
     function shell(title, body, active){
       leave(); leave = () => {};
       clearInterval(timer);
@@ -214,7 +229,25 @@ export function hubPage(): string {
       app.querySelectorAll('[data-go]').forEach(btn => btn.onclick = () => navigate(btn.dataset.go));
       el('searchHQ').onclick=paletteDialog;
       const out = document.getElementById('out');
-      if (out) out.onclick = async () => { await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
+      if (out) out.onclick = async () => {
+        if (loggingOut) return;
+        loggingOut = out.disabled = true;
+        leave();
+        if ('BroadcastChannel' in window) {
+          const channel = new BroadcastChannel('indus-owner-session');
+          channel.postMessage('signed-out');
+          channel.close();
+        }
+        try {
+          await api('/api/logout', {method:'POST', body:'{}'});
+          csrf = '';
+          auth(false);
+        } catch {
+          await boot();
+        } finally {
+          loggingOut = false;
+        }
+      };
     }
     function stateOf(bot){
       if (bot.status === 'offline' || (!bot.online && bot.status !== 'running')) return { cls:'offline', label:'offline' };
@@ -303,11 +336,18 @@ export function hubPage(): string {
       } catch (error) { if (error.status === 401) return boot(); app.innerHTML = '<main><article><h2>Could not load</h2><p class="bad">'+esc(error.message)+'</p><p><button type="button" class="ghost" onclick="boot()">Try again</button></p></article></main>'; }
     }
     async function inbox(){
-      const data = await api('/api/inbox');
+      const [data, review] = await Promise.all([api('/api/inbox'), api('/api/fleet/drafts')]);
+      const drafts = review.drafts.map(m => '<article class="fleet-message"><h2>'+esc(m.origin)+' · Fleet draft</h2><p>'+esc(m.workspace)+'</p><p>'+esc(m.text)+'</p><p>Internal review records the decision.</p><button class="ghost" data-fleet-draft="'+esc(m.id)+'" data-scope="'+esc(m.workspace)+'" data-review="reviewed">Mark reviewed</button> <button class="ghost" data-fleet-draft="'+esc(m.id)+'" data-scope="'+esc(m.workspace)+'" data-review="rejected">Reject draft</button></article>').join('');
       if(location.hash!=='#inbox')return;
-      pendingCount = (data.approvals||[]).length;
+      pendingCount = (data.approvals||[]).length + review.drafts.length;
       const rows = (data.approvals||[]).map(item => '<article data-bot="'+esc(item.botId)+'" data-id="'+item.id+'"><div class="pill plain">'+esc(item.botId)+' · '+esc(item.type)+'</div><h2>'+esc(item.title)+'</h2><p class="sub">'+esc(item.summary)+'</p><textarea>'+esc(item.body)+'</textarea><p><button type="button" class="primary" data-act="approve">Approve</button> <button type="button" class="ghost" data-act="reject">Reject</button></p></article>').join('') || '<article><h2>Inbox zero</h2><p>Drafts from the bots land here. Approving is the only way mail, posts, deploys, or fixes go out.</p></article>';
-      shell('Inbox', '<section class="grid">'+rows+'</section>', 'inbox');
+      shell('Inbox', '<section class="grid">'+drafts+rows+'</section>', 'inbox');
+      app.querySelectorAll('[data-fleet-draft]').forEach(button => button.onclick = async () => {
+        await api('/api/fleet/'+encodeURIComponent(button.dataset.scope)+'/drafts/'+encodeURIComponent(button.dataset.fleetDraft), {
+          method:'POST',body:JSON.stringify({decision:button.dataset.review})
+        });
+        await inbox();
+      });
       app.querySelectorAll('article[data-id] button').forEach(btn => btn.onclick = async () => {
         const card = btn.closest('article');
         card.querySelectorAll('button').forEach(b => b.disabled = true);
@@ -462,11 +502,10 @@ export function hubPage(): string {
       const settings = data.settings || {};
       const agents = data.agents || [];
       const health = data.health || {};
-      const speaking = new Set(health.speaking || []);
-      const cards = agents.map(agent => '<article class="'+(speaking.has(agent.agent)?'speaking':'')+'" data-agent="'+esc(agent.agent)+'"><h2>'+esc(agent.name)+'</h2><p class="sub">'+esc(agent.voiceId)+' · '+esc(agent.engine)+'</p><p>'+esc(agent.personality)+'</p><p class="sub">'+esc(agent.duty)+'</p></article>').join('');
+      const cards = agents.map(agent => '<article data-agent="'+esc(agent.agent)+'"><h2>'+esc(agent.name)+'</h2><p class="sub">'+esc(agent.voiceId)+' · '+esc(agent.engine)+'</p><p>'+esc(agent.personality)+'</p><p class="sub">'+esc(agent.duty)+'</p></article>').join('');
       const assets = (data.assets || []).map(item => '<li>'+esc(item.id)+': '+(item.present ? 'present' : 'not on this machine')+'</li>').join('');
       const history = (data.history || []).map(item => '<li>'+esc(item.agent)+' · '+(item.spoken ? 'spoke' : 'did not speak')+' · '+esc(item.reason)+'</li>').join('');
-      shell('Voice', '<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Speaking: '+(health.speaking && health.speaking.length ? esc(health.speaking.join(', ')) : 'nobody')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Save a hands-free preference. Listening stays off until a recognizer is accepted.</label><label>Specialist voice<select id="voice-pick"><option value="">Approved voice</option>'+(data.kokoroVoices||[]).map(id => '<option value="'+esc(id)+'">'+esc(id)+'</option>').join('')+'</select></label><label>Say instead of<input id="say-term" placeholder="INDUS"></label><label>Pronounce as<input id="say-as" placeholder="Indus"></label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" disabled id="mic">Allow microphone</button> <button type="button" class="ghost" disabled id="talk">Hold to talk</button> <span class="sub">Speech recognition unavailable. Use typed instructions.</span> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Conversation</h2><ul id="turns">'+((data.conversation||[]).map(turn => '<li>'+esc(turn.role)+' · '+esc(turn.agent)+' · '+esc(turn.text)+'</li>').join('') || '<li>No turns yet.</li>')+'</ul><p class="sub">Turns are text only. Microphone audio is not stored.</p></article><article><a href="#intelligence">Anonymized survey findings and personality settings →</a></article>', 'voice');
+      shell('Voice', (data.live ? '<p><a href="/api/voice/live/lab.html">Open local conversation</a></p>' : '')+'<div class="bar"><span class="stat">'+(health.commanderReferenceReady ? 'AFZAL V2 reference is present.' : 'AFZAL V2 reference is not on this machine.')+'</span><span class="stat">'+(health.kokoroReady ? 'Kokoro is present.' : 'Kokoro is not on this machine.')+'</span><span class="stat">Speaking: '+(health.speaking && health.speaking.length ? esc(health.speaking.join(', ')) : 'nobody')+'</span></div><article><h2>Delivery</h2><p class="sub">Pauses are silence. Breath and emotion markup are never spoken. Urdu and Sindhi are not sent to an English voice.</p><label>Language<select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="ur">Urdu</option><option value="sd">Sindhi</option></select></label><label>Speed<input id="speed" type="number" min="0.8" max="1.3" step="0.05" value="'+esc(settings.speed)+'"></label><label>Pause milliseconds<input id="pause" type="number" min="80" max="800" step="10" value="'+esc(settings.pauseMs)+'"></label><label>Breath every N sentences (0 is off)<input id="breath" type="number" min="0" max="6" step="1" value="'+esc(settings.breathEvery)+'"></label><label class="check"><input id="hands" type="checkbox"'+(settings.handsFree?' checked':'')+'> Save a hands-free preference. Listening stays off until a recognizer is accepted.</label><label>Specialist voice<select id="voice-pick"><option value="">Approved voice</option>'+(data.kokoroVoices||[]).map(id => '<option value="'+esc(id)+'">'+esc(id)+'</option>').join('')+'</select></label><label>Say instead of<input id="say-term" placeholder="INDUS"></label><label>Pronounce as<input id="say-as" placeholder="Indus"></label><p><button type="button" class="primary" id="save-voice">Save</button> <button type="button" class="ghost" disabled id="mic">Allow microphone</button> <button type="button" class="ghost" disabled id="talk">Hold to talk</button> <span class="sub">Speech recognition unavailable. Use typed instructions.</span> <button type="button" class="ghost" id="stop-voice">Stop speaking</button></p><p id="voice-note" class="sub"></p><audio id="player" controls></audio></article><article><h2>Say this</h2><label>Agent<select id="who">'+agents.map(agent => '<option value="'+esc(agent.agent)+'">'+esc(agent.name)+'</option>').join('')+'</select></label><label>Text<textarea id="line">This is a voice check for the owner.</textarea></label><label>Mood<select id="mood"><option>professional</option><option>calm</option><option>humorous</option><option>empathetic</option><option>urgent</option></select></label><button type="button" class="primary" id="audition">Audition</button></article><section class="grid">'+cards+'</section><article><h2>Engines</h2><ul>'+assets+'</ul><p class="sub">'+esc(health.expressiveTokens && health.expressiveTokens.reason)+'</p><h2>Recent speech</h2><ul>'+(history || '<li>No speech yet.</li>')+'</ul></article><article><h2>Conversation</h2><ul id="turns">'+((data.conversation||[]).map(turn => '<li>'+esc(turn.role)+' · '+esc(turn.agent)+' · '+esc(turn.text)+'</li>').join('') || '<li>No turns yet.</li>')+'</ul><p class="sub">Turns are text only. Microphone audio is not stored.</p></article><article><a href="#intelligence">Anonymized survey findings and personality settings →</a></article>', 'voice');
       document.getElementById('lang').value = settings.language || 'auto';
       let lastId = '';
       document.getElementById('save-voice').onclick = async () => {
@@ -511,79 +550,61 @@ export function hubPage(): string {
         if (player) { player.pause(); player.onended?.(); player.removeAttribute('src'); } await cancel;
       };
       function playClip(b64, agent){
-        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-        const player = document.getElementById('player');
+        if (stopPlayback) return Promise.resolve();
         player._agent = agent;
-        return new Promise((resolve, reject) => {
-          if (stopPlayback) { URL.revokeObjectURL(url); resolve(); return; }
-          player.onended = () => { URL.revokeObjectURL(url); resolve(); };
-          player.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Audio playback unavailable.')); };
-          player.src = url;
-          if (!audioCtx) audioCtx = new AudioContext();
-          if (!meterSource) {
-            meterSource = audioCtx.createMediaElementSource(player);
-            const analyser = audioCtx.createAnalyser();
-            meterSource.connect(analyser);
-            analyser.connect(audioCtx.destination);
-            const data = new Uint8Array(analyser.fftSize);
-            const tick = () => {
-              analyser.getByteTimeDomainData(data);
-              monitor.draw(data);
-              let peak = 0;
-              for (let i = 0; i < data.length; i += 1) peak = Math.max(peak, Math.abs(data[i] - 128));
-              const card = document.querySelector('[data-agent="'+player._agent+'"]');
-              if (card) card.style.setProperty('--amp', String(peak / 128));
-              if (!player.paused && !player.ended && !stopPlayback) requestAnimationFrame(tick);
-            };
-            player._tick = tick;
-          }
-          const started = player.play();
-          if (player._tick) player._tick();
-          if (started && started.catch) started.catch(player.onerror);
-        });
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (!meterSource) {
+          meterSource = audioCtx.createMediaElementSource(player);
+          const analyser = audioCtx.createAnalyser();
+          meterSource.connect(analyser);
+          analyser.connect(audioCtx.destination);
+          const data = new Uint8Array(analyser.fftSize);
+          const tick = () => {
+            analyser.getByteTimeDomainData(data);
+            monitor.draw(data);
+            let peak = 0;
+            for (let i = 0; i < data.length; i += 1) peak = Math.max(peak, Math.abs(data[i] - 128));
+            const card = document.querySelector('[data-agent="'+player._agent+'"]');
+            if (card) card.style.setProperty('--amp', String(peak / 128));
+            if (!player.paused && !player.ended && !stopPlayback) requestAnimationFrame(tick);
+          };
+          player._tick = tick;
+        }
+        const card = document.querySelector('[data-agent="'+agent+'"]');
+        return playVoiceWav(player, b64, () => {
+          card?.classList.add('speaking');
+          player._tick?.();
+        }).finally(() => card?.classList.remove('speaking'));
       }
       document.getElementById('audition').onclick = async () => {
         const note = document.getElementById('voice-note');
         note.className = 'sub'; note.textContent = '';
+        if (speakReader) return;
         stopPlayback = false;
+        if (!audioCtx) audioCtx = new AudioContext();
+        void audioCtx.resume().catch(()=>{});
         const agent = document.getElementById('who').value;
         monitor.transcript.textContent='';const startedAt=performance.now();let firstAudio;
         try {
           const headers = { 'content-type': 'application/json' };
           if (csrf) headers['x-csrf-token'] = csrf;
           const response = await fetch('/api/voice/speak/stream', { method:'POST', headers, body: JSON.stringify({ agent, text: document.getElementById('line').value, mood: document.getElementById('mood').value, priority: 'owner' }) });
-          if (!response.ok) {
-            const failed = await response.text();
-            let message = 'Speech failed.';
-            try { const event = JSON.parse(failed.trim().split('\\n').pop()); if (event.error) message = event.error; } catch (error) {}
-            throw new Error(message);
-          }
-          if (!response.body) throw new Error('Speech failed.');
-          const reader = response.body.getReader();
-          speakReader = reader;
-          const decoder = new TextDecoder();
-          let pending = '';
           let reason = '';
-          while (!stopPlayback) {
-            const step = await reader.read();
-            pending += decoder.decode(step.value || new Uint8Array(), { stream: !step.done });
-            const lines = pending.split('\\n');
-            pending = lines.pop() || '';
-            for (const line of lines) {
-              if (!line.trim() || stopPlayback) continue;
-              const event = JSON.parse(line);
-              if (event.type === 'error') throw new Error(event.error);
-              if (event.type === 'start' || event.type === 'done') { lastId = event.id || lastId; if (event.reason) reason = event.reason; }
-              if (event.type === 'chunk' && event.chunk && event.chunk.wavBase64) { if(event.chunk.kind==='speech')monitor.transcript.textContent+=event.chunk.text+' '; if(event.chunk.kind==='speech'&&!firstAudio)firstAudio=Math.round(performance.now()-startedAt); await playClip(event.chunk.wavBase64, agent); }
+          for await (const event of voiceFrames(response, reader => { speakReader = reader; })) {
+            if (stopPlayback) break;
+            if (event.type === 'error') throw new Error(event.error);
+            if (event.type === 'start' || event.type === 'done') { lastId = event.id || lastId; if (event.reason) reason = event.reason; }
+            if (event.type === 'chunk' && event.chunk?.wavBase64) {
+              if (event.chunk.kind === 'speech') monitor.transcript.textContent += event.chunk.text + ' ';
+              if (event.chunk.kind === 'speech' && !firstAudio) firstAudio = Math.round(performance.now() - startedAt);
+              await playClip(event.chunk.wavBase64, agent);
             }
-            if (step.done) break;
           }
           speakReader = null;
-          note.textContent = (reason || 'No audio was produced.')+(firstAudio?' · First audio '+firstAudio+' ms':'');
+          note.textContent = (reason || 'No audio was produced.')+(firstAudio?' · First audio '+firstAudio+' ms to first received audio':'');
         } catch (error) { note.className = 'bad'; note.textContent = error.message; }
       };
-      timer = setInterval(async () => { if (document.hidden || !document.getElementById('who')) return; try { const live = await api('/api/voice'); const now = new Set((live.health && live.health.speaking) || []); document.querySelectorAll('[data-agent]').forEach(card => card.classList.toggle('speaking', now.has(card.dataset.agent))); } catch (e) { if (e.status === 401) boot(); else report(e); } }, 2000);
+
     }
     function auth(setup){
       app.innerHTML = '<form class="auth"><div class="mark">INDUS OPS</div><h1>'+(setup?'Create the owner':'Owner sign in')+'</h1><p class="sub">The first account owns the board. Bots do not get their own passwords.</p>'+(setup?'<label>Setup token<input id="token" type="password" autocomplete="off"></label>':'')+'<label>Username<input id="user" autocomplete="username"></label><label>Password<input id="pass" type="password" autocomplete="'+(setup?'new-password':'current-password')+'"></label><button type="submit">'+(setup?'Create account':'Sign in')+'</button><p id="err" class="bad"></p></form>';

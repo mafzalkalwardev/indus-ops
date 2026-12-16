@@ -171,6 +171,17 @@ export const EVENT_TYPES: Record<string, EventRule> = {
       return count === null ? null : { count };
     },
   },
+  'analytics.rollup': {
+    sources: ['analytics'],
+    cooldownMs: 60 * 60_000,
+    payload: (input) => {
+      const count = wholeNumber(input.count, 1, 1_000_000_000);
+      const utcDay = input.utcDay;
+      if (count === null || typeof utcDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(utcDay) ||
+          !Number.isFinite(Date.parse(utcDay))) return null;
+      return { count, utcDay };
+    },
+  },
   'lead.found': {
     sources: ['leads'],
     cooldownMs: 10 * 60_000,

@@ -25,6 +25,7 @@ git archive HEAD | tar -x -C "$work/build"
   bash scripts/check-hq-isolated.sh
   python3 deploy/test-fleet.py . --browser
   bash deploy/test-backup.sh
+  node --import tsx scripts/check-fleet-headquarters.mjs
   npm prune --omit=dev
   node deploy/check-runtime.mjs .
   mv indus-ops/src/headquarters.js "$work/held.js"

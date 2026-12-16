@@ -29,6 +29,10 @@ export class Gate {
     // Hold short hesitations longer. Retain 100 ms of trailing silence for ASR.
     const limit = this.frames.length*20 - this.quiet < 800 ? this.hold+200 : this.hold;
     if (this.quiet < limit && this.frames.length < 1500) return;
+    this.finish();
+  }
+  finish() {
+    if (!this.open) { this.send({type:'empty'}); this.reset(); return; }
     const n = this.frames.length - Math.max(0, this.quiet/20 - 5);
     const pcm = new Int16Array(n*320);
     for (let i=0;i<n;i++) {
@@ -45,6 +49,7 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
       this.buf = new Float32Array(320);
       this.pos = 0;
       this.gate = new Gate(e => this.port.postMessage(e), options.processorOptions.hold);
+      this.port.onmessage = ({data}) => { if (data === 'release') this.gate.finish(); };
     }
     process(inputs) {
       for (const x of inputs[0][0] || []) {

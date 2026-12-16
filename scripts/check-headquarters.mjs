@@ -144,7 +144,7 @@ try {
   await click("append");
   await click("gate");
   await click("validate");
-  assert.match(await p.innerText("#dry"), /Dry run only/);
+  await p.locator("#dry").getByText(/Dry run only/).waitFor();
   p.once("dialog", (d) => d.accept());
   await click("schedule");
   await p.getByText(/Preview saved ·/).waitFor();
@@ -214,7 +214,9 @@ try {
   await p.selectOption("#room", "carrier-directory");
   await p.waitForSelector("#category");
   assert(!(await p.innerText("#desk")).includes("Synthetic project"));
+  const logout = p.waitForResponse(response => response.url() === origin + "/api/logout");
   await click("out");
+  assert.equal((await logout).status(), 200);
   await login();
   console.log("Browser errors", errors);
   assert.deepEqual(errors, []);
