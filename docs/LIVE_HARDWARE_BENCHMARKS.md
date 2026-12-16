@@ -19,6 +19,8 @@ Debian 13 x86-64 Cloud machine, Intel Xeon Platinum 8573C, five visible logical 
 
 The soak used held jobs and mock inference. RSS sums process RSS and can count shared pages more than once. The recorded CPU samples have whole-second resolution. The two-minute run provides a bounded startup and stability check. Native inference load, long-run model growth, physical playback, production traffic and overnight stability remain unmeasured. The owner load ran before the held soak. The CPU and RSS figures above describe the soak.
 
+The first clean-checkout rehearsal found an intermittent sign-out race. A stale authenticated request could trigger a second sign-in form render during credential entry. The candidate guards the sign-out transition and the browser rerun passed sign-out and sign-in. A second Fleet rendering sample taken while other fixtures were running reported 31.9 ms navigation, 136.9 ms fullscreen and 46.2 FPS.
+
 ## Repeat from a clean Node 22 checkout
 
 ```bash

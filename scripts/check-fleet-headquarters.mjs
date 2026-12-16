@@ -174,7 +174,7 @@ for line in sys.stdin:
   const fakeAssets = join(home, "synthetic-assets-marker");
   await writeFile(fakeAssets, "Synthetic fixture. Contains no model weights.");
   Object.assign(env, { INDUS_HOLD_JOBS: "0", INDUS_FLEET_WORKFLOWS: "1",
-    INDUS_LIVE_VOICE: "1", INDUS_LIVE_EXACT_SYNTH: "1", INDUS_LIVE_PYTHON: fixture,
+    INDUS_LIVE_VOICE: "1", INDUS_LIVE_PYTHON: fixture,
     INDUS_CHATTERBOX_NANO: fakeAssets, INDUS_AFZAL_V2: fakeAssets });
   await start();
 
