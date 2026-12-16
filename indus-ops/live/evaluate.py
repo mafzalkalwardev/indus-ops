@@ -53,6 +53,36 @@ def scores(ref, hyp):
     return [distance(a.split(),b.split()),len(a.split()),distance(chars,b.replace(' ','')),len(chars)]
 
 
+def contains_phrase(tokens, phrase):
+    return any(tokens[i:i+len(phrase)] == phrase for i in range(len(tokens)-len(phrase)+1))
+
+
+def annotations(item):
+    expected = item.get('expectedLanguages')
+    if expected is not None and (item['language'] != 'auto' or not isinstance(expected, list) or
+                                 not 1 <= len(expected) <= 3 or
+                                 any(code not in ('en', 'ur', 'sd') for code in expected)):
+        raise ValueError('Expected languages require an automatic-language clip')
+    terms = {}
+    reference = normalize(item['transcript']).split()
+    categories = item.get('keyTerms', {})
+    if not isinstance(categories, dict) or categories.keys() - {'names', 'numbers', 'technical'}:
+        raise ValueError('Invalid key term categories')
+    for category, values in categories.items():
+        if not isinstance(values, list) or not 1 <= len(values) <= 20:
+            raise ValueError('Invalid key terms')
+        phrases = []
+        for value in values:
+            if not isinstance(value, str) or len(value) > 100:
+                raise ValueError('Invalid key term')
+            phrase = normalize(value).split()
+            if not phrase or not contains_phrase(reference, phrase) or phrase in phrases:
+                raise ValueError('Key terms must be distinct phrases in the reference')
+            phrases.append(phrase)
+        terms[category] = phrases
+    return expected, terms
+
+
 def stats(values):
     if not values:
         return None
@@ -81,10 +111,13 @@ def evaluate(path, full=False):
     generated_ms = synth_ms = 0
     groups = {}
     stages = {}
+    language_results = {}
+    term_results = {}
     history = []
     for i,item in enumerate(corpus):
         if item.get('approved') is not True or item['language'] not in ('auto','en','ur','sd'):
             raise ValueError('Unapproved or unsupported clip')
+        expected_languages, key_terms = annotations(item)
         wav = (path.parent/item['wav']).resolve()
         wav.relative_to(path.parent.resolve())
         with wave.open(str(wav)) as f:
@@ -104,8 +137,8 @@ def evaluate(path, full=False):
             answer = ' '.join(e['text'] for e in events if e['type']=='sentence')
             history = (history+[dict(role='user',content=hyp[:500]),dict(role='assistant',content=answer[:500])])[-4:]
         else:
-            hyp,_ = rt.transcribe(pcm,item['language'])
-            collect(type='asr',ms=(time.perf_counter()-started)*1000)
+            hyp, detected = rt.transcribe(pcm,item['language'],report_unsupported=True)
+            collect(type='asr',ms=(time.perf_counter()-started)*1000,language=detected)
         times = {'turnMs':(time.perf_counter()-started)*1000,'cpuMs':(time.process_time()-cpu)*1000}
         for e in events:
             if 'ms' in e:
@@ -119,13 +152,30 @@ def evaluate(path, full=False):
         key = item['language']+'/'+item['category']
         group = groups.setdefault(key,[0]*4)
         groups[key] = [x+y for x,y in zip(group,scores(item['transcript'],hyp))]
+        if expected_languages is not None:
+            detected = next((event.get('language') for event in events if event['type'] == 'asr'), None)
+            result = language_results.setdefault(key, dict(clips=0, correct=0, undetected=0))
+            result['clips'] += 1
+            result['correct'] += detected in expected_languages
+            result['undetected'] += detected is None
+        tokens = normalize(hyp).split()
+        for category, phrases in key_terms.items():
+            result = term_results.setdefault(key, {}).setdefault(category, dict(terms=0, matched=0))
+            result['terms'] += len(phrases)
+            result['matched'] += sum(contains_phrase(tokens, phrase) for phrase in phrases)
         print(json.dumps(dict(index=i,cold=i==0,metrics=times,resources=sample(),
                               missing=sum(e['type']=='unavailable' for e in events))))
     if not groups:
         raise ValueError('No clips')
+    for result in language_results.values():
+        result['accuracy'] = result['correct'] / result['clips']
+    for categories in term_results.values():
+        for result in categories.values():
+            result['recall'] = result['matched'] / result['terms']
     print(json.dumps(dict(sustainedRTF=synth_ms/generated_ms if generated_ms else None,metrics={k:stats(v) for k,v in stages.items()},
                           accuracy={k:dict(wer=a/b,cer=c/d,words=b,characters=d)
-                                    for k,(a,b,c,d) in groups.items()})))
+                                    for k,(a,b,c,d) in groups.items()},
+                          languageIdentification=language_results,keyTermRecognition=term_results)))
 
 
 def registered_voices():

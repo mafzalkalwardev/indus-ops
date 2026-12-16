@@ -21,6 +21,8 @@ The soak used held jobs and mock inference. RSS sums process RSS and can count s
 
 The first clean-checkout rehearsal found an intermittent sign-out race. A stale authenticated request could trigger a second sign-in form render during credential entry. The candidate guards the sign-out transition and the browser rerun passed sign-out and sign-in. A second Fleet rendering sample taken while other fixtures were running reported 31.9 ms navigation, 136.9 ms fullscreen and 46.2 FPS.
 
+The follow-up release transaction rehearsal ran from the exact checkpoint `a5e2537bcb8c97030522c66e283d1067c6a7b77d` on x86-64 with Node 22.23.5. All 154 workspace tests passed during staging. Recovery from an injected startup failure, upgrade and explicit rollback each passed all 20 service health checks. The fixture verified SQLite integrity and preserved expected state values and backups. Run `bash deploy/test-production-artifact.sh` with the pinned legacy and candidate dependencies cached to reproduce. The transaction used temporary fixture state and did not touch production.
+
 ## Repeat from a clean Node 22 checkout
 
 ```bash

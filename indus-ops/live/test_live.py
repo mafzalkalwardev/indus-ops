@@ -6,7 +6,9 @@ from contextlib import redirect_stdout
 from evaluate import evaluate
 import os
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import wave
@@ -173,6 +175,41 @@ class Lab(unittest.TestCase):
             corpus.write_text(json.dumps([{**row,'approved':False}]))
             with self.assertRaises(ValueError):
                 evaluate(corpus)
+
+    def test_corpus_scores_language_and_terms_without_exposing_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'clip.wav').write_bytes(test_audio())
+            row = dict(wav='clip.wav', approved=True, language='auto', category='code-switch',
+                       transcript='نام علی 42 API', expectedLanguages=['ur', 'en'],
+                       keyTerms=dict(names=['علی'], numbers=['42'], technical=['API']))
+            corpus = root/'clips.json'
+            corpus.write_text(json.dumps([row, row]))
+            capture = io.StringIO()
+            with patch.object(rt, 'transcribe', side_effect=[('نام علی 43 api', 'ur'), ('نام عمر 42 API', 'sd')]), \
+                    redirect_stdout(capture):
+                evaluate(corpus)
+            report = json.loads(capture.getvalue().splitlines()[-1])
+            key = 'auto/code-switch'
+            self.assertEqual(report['languageIdentification'][key], dict(clips=2, correct=1, undetected=0, accuracy=.5))
+            self.assertEqual(report['keyTermRecognition'][key], dict(
+                names=dict(terms=2, matched=1, recall=.5), numbers=dict(terms=2, matched=1, recall=.5),
+                technical=dict(terms=2, matched=2, recall=1)))
+            for private_text in ('علی', 'عمر', 'API', 'clip.wav'):
+                self.assertNotIn(private_text, capture.getvalue())
+            corpus.write_text(json.dumps([{**row, 'language': 'ur'}]))
+            with self.assertRaisesRegex(ValueError, 'automatic-language'):
+                evaluate(corpus)
+
+    def test_asr_evaluator_can_score_a_language_the_live_route_rejects(self):
+        model = SimpleNamespace(transcribe=lambda *_args, **_kwargs: (
+            [SimpleNamespace(text='fixture')], SimpleNamespace(language='fr')))
+        numpy = SimpleNamespace(frombuffer=lambda *_args, **_kwargs: SimpleNamespace(astype=lambda _dtype: 0))
+        with patch.object(rt, 'manifest', return_value={'asr': {'languages': ['en', 'ur', 'sd']}}), \
+                patch.object(rt, 'recognizer', return_value=model), patch.dict(sys.modules, {'numpy': numpy}):
+            with self.assertRaisesRegex(ValueError, 'Unsupported detected language'):
+                rt.transcribe(bytes(8), 'auto')
+            self.assertEqual(rt.transcribe(bytes(8), 'auto', report_unsupported=True), ('fixture', 'fr'))
 
     def test_archive(self):
         key = os.urandom(32)

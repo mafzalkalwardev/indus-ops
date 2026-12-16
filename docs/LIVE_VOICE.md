@@ -69,3 +69,5 @@ python3 -B indus-ops/live/evaluate.py audition /private/new-auditions
 ```
 
 The corpus lists approved entries with a relative WAV, the reviewed transcript, language, and category. Provide 16 kHz mono PCM16 WAVs. Roman Urdu code switching can use automatic recognition with separate categories and a consistent human rubric for expected script. The evaluation reports normalized WER and CER per language/category, cold and warm stage timings, RTF, CPU time and peak RSS where supported. Audition emits one fixed script for every registered speaker, plus separate Nicole style/speed comparisons and Commander reference tests. The files use private permissions. Accept intelligibility, correct names and numbers, identity, pacing, and absence of audible artefacts only after listening. Measure browser-to-speaker timing separately with a physical loopback.
+
+For automatic language identification and key-term scoring, use the optional corpus annotations documented in [Voice quality acceptance](VOICE_QUALITY_ACCEPTANCE.md). Keep these annotations in the approved private corpus alongside the audio and transcripts.

@@ -93,7 +93,7 @@ def recognizer():
     return model
 
 
-def transcribe(pcm, lang):
+def transcribe(pcm, lang, *, report_unsupported=False):
     model = recognizer()
     if lang != 'auto' and lang not in manifest()['asr']['languages']:
         raise ValueError('Unsupported ASR language')
@@ -101,7 +101,7 @@ def transcribe(pcm, lang):
     audio = np.frombuffer(pcm, dtype='<i2').astype('float32') / 32768
     pieces, info = model.transcribe(audio, language=None if lang == 'auto' else lang,
                                    beam_size=1, condition_on_previous_text=False)
-    if info.language not in manifest()['asr']['languages']:
+    if info.language not in manifest()['asr']['languages'] and not (report_unsupported and lang == 'auto'):
         raise ValueError('Unsupported detected language')
     return ' '.join(p.text.strip() for p in pieces).strip(), info.language
 
