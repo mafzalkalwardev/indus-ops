@@ -214,7 +214,9 @@ try {
   await p.selectOption("#room", "carrier-directory");
   await p.waitForSelector("#category");
   assert(!(await p.innerText("#desk")).includes("Synthetic project"));
+  const logout = p.waitForResponse(response => response.url() === origin + "/api/logout");
   await click("out");
+  assert.equal((await logout).status(), 200);
   await login();
   console.log("Browser errors", errors);
   assert.deepEqual(errors, []);

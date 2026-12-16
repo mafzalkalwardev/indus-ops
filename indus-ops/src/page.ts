@@ -186,16 +186,20 @@ export function hubPage(): string {
   <div id="app"></div>
   <script>
     let csrf = '';
+    let loggingOut = false;
     let pendingCount = 0;
     let timer = 0;
     const app = document.getElementById('app');
     function esc(v){return String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
     async function api(path, opts){
+      const sessionAtRequest = csrf;
       const headers = Object.assign({'content-type':'application/json'}, (opts&&opts.headers)||{});
       if (csrf && opts && opts.method && opts.method !== 'GET') headers['x-csrf-token'] = csrf;
       const res = await fetch(path, Object.assign({}, opts, { headers }));
       const data = await res.json().catch(()=>{ throw new Error("Service unavailable"); });
-      if (res.status===401 && el('out')) { leave(); clearInterval(timer); csrf=''; auth(false); }
+      if (res.status===401 && !loggingOut && csrf===sessionAtRequest && el('out')) {
+        leave(); clearInterval(timer); csrf=''; auth(false);
+      }
       if (!res.ok) { const err = new Error(data.error || res.statusText); err.status = res.status; throw err; }
       return data;
     }
@@ -226,13 +230,24 @@ export function hubPage(): string {
       el('searchHQ').onclick=paletteDialog;
       const out = document.getElementById('out');
       if (out) out.onclick = async () => {
+        if (loggingOut) return;
+        loggingOut = out.disabled = true;
         leave();
         if ('BroadcastChannel' in window) {
           const channel = new BroadcastChannel('indus-owner-session');
           channel.postMessage('signed-out');
           channel.close();
         }
-        await api('/api/logout', {method:'POST', body:'{}'}).catch(()=>{}); boot(); };
+        try {
+          await api('/api/logout', {method:'POST', body:'{}'});
+          csrf = '';
+          auth(false);
+        } catch {
+          await boot();
+        } finally {
+          loggingOut = false;
+        }
+      };
     }
     function stateOf(bot){
       if (bot.status === 'offline' || (!bot.online && bot.status !== 'running')) return { cls:'offline', label:'offline' };
