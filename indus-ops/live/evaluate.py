@@ -142,7 +142,9 @@ def audition(dest):
     cases = [(item['agent'], item['voiceId'], 'natural', 'professional', LINES['professional'], 1.10)
              for item in registry]
     for variant in rt.AFZAL_REFERENCES:
-        for label, line in [('short','Start the review.'), ('briefing',LINES['professional']*3)]:
+        for label, line in [('short','Start the review.'),
+                            ('conversation', 'The first check is complete. We can review the remaining evidence together.'),
+                            ('briefing', ' '.join([LINES['professional']] * 3))]:
             cases.append(('commander', 'afzal-v2', variant, label, line, 1.10))
     for voice in ('af_nicole','nicole-expressive','nicole-v2'):
         for style, line in LINES.items():

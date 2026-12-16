@@ -212,11 +212,26 @@ for line in sys.stdin:
   await page.fill("#pass", "Synthetic-Only-1234");
   await page.locator(".auth button").click();
   await page.locator("#out").waitFor();
+  const navigationStarted = performance.now();
   await page.goto(hub + "/#overview");
   await page.locator("#fleetInvites").getByText("Boss, I have a briefing ready. May I speak?").first().waitFor();
+  const navigationMs = performance.now() - navigationStarted;
   assert.equal(await page.locator("#mapbox button").count(), 19);
+  const fullscreenStarted = performance.now();
   await page.click("#fleetFullscreen");
-  await page.getByRole("button", { name: "Return to dashboard" }).click();
+  const exitFullscreen = page.getByRole("button", { name: "Return to dashboard" });
+  await exitFullscreen.waitFor();
+  const fullscreenMs = performance.now() - fullscreenStarted;
+  await exitFullscreen.click();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const render = await page.evaluate(async () => {
+    const frames = [];
+    for (let i = 0; i < 31; i++) frames.push(await new Promise(requestAnimationFrame));
+    const elapsed = frames.at(-1) - frames[0];
+    return { averageFps: 30000 / elapsed, heapMiB: performance.memory?.usedJSHeapSize / 2**20 || null };
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  console.log('Synthetic desktop Fleet rendering:', JSON.stringify({navigationMs, fullscreenMs, ...render}));
   await page.selectOption("#pickAgent", "devops");
   assert.equal(await page.locator("[data-id=devops]").getAttribute("aria-pressed"), "true");
   const requestBox = page.locator('[data-speech-message="' + audioBrief.id + '"]');

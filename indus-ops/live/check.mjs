@@ -129,6 +129,25 @@ try {
       await stale;
       if(session.sources.size) throw Error('stale playback');
     }
+    const burst = new LiveSession('', () => {}, () => ({}));
+    burst.output = ctx;
+    const requestFrame = window.requestAnimationFrame;
+    const cancelFrame = window.cancelAnimationFrame;
+    const pending = new Set();
+    let frameId = 0;
+    window.requestAnimationFrame = () => { pending.add(++frameId); return frameId; };
+    window.cancelAnimationFrame = id => pending.delete(id);
+    try {
+      for (let i = 0; i < 8; i++) await burst.play(audio, burst.epoch, performance.now());
+      if (pending.size !== 1) throw Error('Queued clips created multiple visual timers');
+      burst.interrupt();
+      if (pending.size || burst.sources.size) throw Error('Visual timer survived interruption');
+    } finally {
+      burst.output = null;
+      burst.dispose();
+      window.requestAnimationFrame = requestFrame;
+      window.cancelAnimationFrame = cancelFrame;
+    }
     session.dispose();
     return events;
   });
@@ -142,7 +161,8 @@ try {
   await page.waitForFunction(()=>document.querySelector('#speechStatus')?.textContent.includes('text-only'));
   assert.match(await page.textContent('#speechTranscript'),/Verified steps completed: 1/);
   console.log('Synthetic capture, HTTP auth, meeting evidence, typed session and 12 WAV cancellation cycles passed',
-    {maxStopDispatchMs:Math.max(...metrics.map(e=>e.dispatchMs||0))});
+    {maxStopDispatchMs:Math.max(...metrics.map(e=>e.dispatchMs||0)),
+      maxDecodeMs:Math.max(...metrics.map(e=>e.decodeMs||0)), queuedClips:8, visualTimers:1});
 } finally {
   await browser?.close();
   child.kill();

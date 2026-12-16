@@ -13,7 +13,6 @@ export class LiveSession {
     this.options = options;
     this.sources = new Set();
     this.history = [];
-    this.activePlayback = new Set();
     this.playback = new Map();
     this.epoch = this.activation = this.until = 0;
     this.hide = () => { if (document.hidden) this.stop(); };
@@ -41,7 +40,8 @@ export class LiveSession {
     }
     this.sources.clear();
     this.playback.clear();
-    this.activePlayback.clear();
+    cancelAnimationFrame(this.visualFrame);
+    this.visualFrame = undefined;
     this.notify({type:'playing', active:false});
     this.until = 0;
     this.notify({type:'interrupted', dispatchMs:now()-start});
@@ -76,6 +76,7 @@ export class LiveSession {
     this.output?.close();
     this.output = null;
     this.analyser = null;
+    this.visualSamples = null;
     this.analyserConnected = false;
     this.notify({type:'ended'});
   }
@@ -149,7 +150,9 @@ export class LiveSession {
   }
   async play(event, epoch, start) {
     const ctx = this.output;
+    const decodeStart = now();
     const buffer = await ctx.decodeAudioData(Uint8Array.from(atob(event.wav), x=>x.charCodeAt(0)).buffer);
+    const decodeMs = now() - decodeStart;
     if (epoch !== this.epoch) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -167,34 +170,39 @@ export class LiveSession {
     const finished = new Promise(done => { resolve = done; });
     const finish = () => {
       this.sources.delete(source);
-      this.activePlayback.delete(source);
       this.playback.delete(source);
-      if (epoch === this.epoch && !this.activePlayback.size) this.notify({type:'playing', active:false});
+      if (epoch === this.epoch && !this.playback.size) this.notify({type:'playing', active:false});
       resolve();
     };
-    this.playback.set(source, {finish,finished});
+    this.playback.set(source, {finish, finished, agent:event.agent, at});
     source.onended = () => {
       source.disconnect();
       finish();
     };
-    this.visualize(source, event.agent, at, epoch);
     source.start(at);
+    this.visualize(epoch);
     this.notify({type:'scheduled', estimatedMs:now()-start+(at-ctx.currentTime)*1000,
-      deviceLatencyMs:((ctx.baseLatency || 0)+(ctx.outputLatency || 0))*1000, underrunMs:gap});
+      deviceLatencyMs:((ctx.baseLatency || 0)+(ctx.outputLatency || 0))*1000, underrunMs:gap, decodeMs});
   }
-  visualize(source, agent, at, epoch) {
-    const samples = new Float32Array(this.analyser.fftSize);
+  visualize(epoch) {
+    if (this.visualFrame !== undefined) return;
+    const samples = this.visualSamples ||= new Float32Array(this.analyser.fftSize);
     const frame = () => {
-      if (epoch !== this.epoch || !this.sources.has(source)) return;
-      if (this.output.currentTime >= at) {
-        this.activePlayback.add(source);
+      this.visualFrame = undefined;
+      if (epoch !== this.epoch || !this.playback.size) return;
+      let active;
+      for (const playback of this.playback.values()) {
+        if (playback.at > this.output.currentTime) break;
+        active = playback;
+      }
+      if (active) {
         this.analyser.getFloatTimeDomainData(samples);
         const amplitude = Math.sqrt(samples.reduce((sum, value) => sum+value*value, 0)/samples.length);
-        this.notify({type:'playing', active:true, agent, amplitude});
+        this.notify({type:'playing', active:true, agent:active.agent, amplitude});
       }
-      requestAnimationFrame(frame);
+      if (epoch === this.epoch) this.visualFrame = requestAnimationFrame(frame);
     };
-    requestAnimationFrame(frame);
+    this.visualFrame = requestAnimationFrame(frame);
   }
   acknowledge(id, outcome, signal, keepalive = false) {
     return fetch('/api/voice/live/playback', {method:'POST', signal, keepalive,

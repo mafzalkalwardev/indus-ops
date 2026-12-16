@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import express, { type Express, type RequestHandler } from 'express';
-import { AGENT_VOICES } from '@indus/bot-core';
+import { AGENT_VOICES, wavDurationMs } from '@indus/bot-core';
 import { openIntelligence } from '@indus/engine';
 
 const live = fileURLToPath(new URL('../live/', import.meta.url));
@@ -261,6 +261,7 @@ export function createLiveRuntime() {
     let queueMs = 0;
     await dispatch(engine, input, priority, signal, event => {
       if (event.type === 'audio' && event.agent === input.agent &&
+          (input.language !== 'en' || event.voice === input.voice) &&
           typeof event.wav === 'string' && typeof event.durationMs === 'number' &&
           event.durationMs > 0) {
         result = event;
@@ -278,7 +279,9 @@ export function createLiveRuntime() {
     const event = await render({agent:'audition', voice:input.voiceId, language:'en',
       text:input.text, speed:input.speed, gapMs:0, variant:'natural'}, input.priority ?? 1, input.signal);
     if (typeof event.wav !== 'string') throw new Error('Voice model unavailable');
-    return Buffer.from(event.wav, 'base64');
+    const wav = Buffer.from(event.wav, 'base64');
+    if (!wavDurationMs(wav)) throw new Error('Invalid voice waveform');
+    return wav;
   }
 
   function track(sid: string, controller: AbortController, workspace?: string) {

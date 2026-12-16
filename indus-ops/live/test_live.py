@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -11,6 +12,8 @@ from unittest.mock import patch
 import wave
 
 from conversation import clean, meeting, pause, sentences, spans
+from audition_matrix import generate
+from benchmark_models import validate
 from evaluate import scores, stats
 from private import transfer
 import runtime as rt
@@ -26,6 +29,36 @@ def test_audio():
 
 
 class Lab(unittest.TestCase):
+    def test_model_benchmark_classifies_unknown_evidence_and_actions(self):
+        accepted = validate('{"summary":"One timeout", "evidence":["fixture-01"], "capability":"read"}')
+        self.assertTrue(all(accepted.values()))
+        proposed = validate('{"summary":"Unverified", "evidence":["invented"], "capability":"deploy"}')
+        self.assertTrue(proposed['matchesContract'])
+        self.assertFalse(proposed['knownEvidence'])
+        self.assertFalse(proposed['allowedCapability'])
+        self.assertFalse(validate('broken')['validJson'])
+
+    def test_audition_matrix_uses_exact_silence_and_reuses_synthesis(self):
+        calls = []
+
+        def fixture(segment):
+            calls.append(segment)
+            return dict(type='audio', voice='af_nicole', synthMs=3,
+                        wav=base64.b64encode(test_audio()).decode())
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'comparison'
+            self.assertEqual(generate(output, synth=fixture), 38)
+            self.assertEqual(len(calls), 28)
+            self.assertTrue(all(item['voice'] == 'af_nicole' for item in calls))
+            with wave.open(str(output / 'professional-1.10-0ms.wav')) as wav:
+                self.assertEqual(wav.getnframes(), 3200)
+            with wave.open(str(output / 'professional-1.10-250ms.wav')) as wav:
+                wav.setpos(1600)
+                self.assertEqual(wav.readframes(4000), bytes(8000))
+                self.assertEqual(wav.readframes(1), bytes((0, 16)))
+            self.assertEqual((output / 'index.html').stat().st_mode & 0o777, 0o600)
+
     def run_job(self, **changes):
         job = dict(text='Hello',history=[],agent='nicole',voices={'nicole':'nicole-v2','commander':'afzal-v2'},
                    breathEvery=2)

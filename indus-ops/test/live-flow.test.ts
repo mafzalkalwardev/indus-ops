@@ -30,7 +30,7 @@ def synth(lang, text, voice, speed, variant):
     with wave.open(data, 'wb') as wav:
         wav.setparams((1,2,16000,0,'NONE',''))
         wav.writeframes(bytes([0,16])*160)
-    return data.getvalue(), voice
+    return data.getvalue(), 'af_heart' if text.startswith('Mismatch') else voice
 rt.reply = reply
 rt.synth = synth
 runpy.run_path(sys.argv[0],run_name='__main__')
@@ -80,6 +80,8 @@ runpy.run_path(sys.argv[0],run_name='__main__')
     expect(own).not.toMatch(/private|restricted/);
     expect(await (await live('personal')).text()).not.toContain('Atlas objective alpha');
     expect(agency.list()).toHaveLength(2);
+    await expect(speech.synth({text:'Mismatch fixture', voiceId:'af_nicole', speed:1.10,
+      signal:new AbortController().signal})).rejects.toThrow('Voice model unavailable');
     const correction = await waitForAudio(await live('agency','Atlas objective slow'));
     const corrected = await post('/api/owner/adaptive',{workspace:'agency',action:'save',id,
       input:{...input,text:'Atlas objective beta'}});
