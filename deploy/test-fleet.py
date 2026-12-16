@@ -23,12 +23,12 @@ def percentiles(values):
             for name, fraction in [('p50', .50), ('p95', .95)]}
 
 
-def owner_load(ports, seconds):
+def owner_load(ports, seconds, credentials, existing_owner):
     _, hub = ports['indus-ops']
-    setup = Request(hub + '/api/setup', data=json.dumps({
-        'username': 'load-fixture', 'password': secrets.token_hex(24),
-    }).encode(), headers={'Content-Type': 'application/json'})
-    with http.open(setup, timeout=5) as response:
+    path = '/api/login' if existing_owner else '/api/setup'
+    sign_in = Request(hub + path, data=json.dumps(credentials).encode(),
+                      headers={'Content-Type': 'application/json'})
+    with http.open(sign_in, timeout=5) as response:
         cookie = response.headers['Set-Cookie'].split(';', 1)[0]
     deadline = time.monotonic() + seconds
 
@@ -51,8 +51,7 @@ def owner_load(ports, seconds):
         results = list(pool.map(requests, paths * 2))
     print('Concurrent synthetic owner requests:', json.dumps({
         path: {'requests': len(samples), 'latency_ms': percentiles(samples)}
-        for path, first, second in zip(paths, results[:2], results[2:])
-        if (samples := first + second)
+        for path, samples in zip(paths, (results[0] + results[2], results[1] + results[3]))
     }))
 
 
@@ -161,11 +160,13 @@ def check(root, home, browser=False, soak_seconds=0, load_seconds=0, rss_limit_m
                 time.sleep(.1)
             assert registered == {u[6:-4]: ports[u][1] for u in units[1:]}, list(registered)
             print('19 verified hub registrations')
+        credentials = dict(username='synthetic-fleet', password=secrets.token_hex(24))
         if browser:
             subprocess.run(['node', 'scripts/check-fleet-dashboards.mjs', ports['indus-ops'][1],
-                            *[unit[6:-4] for unit in units[1:]]], cwd=root, check=True, timeout=180)
+                            *[unit[6:-4] for unit in units[1:]]], cwd=root, check=True, timeout=180,
+                           env=dict(os.environ, INDUS_FIXTURE_OWNER_PASSWORD=credentials['password']))
         if load_seconds:
-            owner_load(ports, load_seconds)
+            owner_load(ports, load_seconds, credentials, browser)
         if soak_seconds:
             soak(ports, home, soak_seconds, rss_limit_mib)
     finally:

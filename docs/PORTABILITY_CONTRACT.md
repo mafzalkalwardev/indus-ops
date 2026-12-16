@@ -20,8 +20,9 @@ af_nicole is distinct from the reference-conditioned Nicole voices. Expose an
 approved Nicole expressive reference only when I provide its authorized private
 asset. Preserve any experimental reference as a separate opt-in identity.
 
-Use the provisioned Kokoro model and voice bank, the compatible local Nano model,
-and the corresponding approved reference files. A prompt specifies routing and
+Use the provisioned Kokoro model `kokoro-v1.0.onnx` and `voices-v1.0.bin` voice bank,
+the compatible local Nano model, and the corresponding approved reference files.
+A prompt specifies routing and
 delivery, while the model artifacts and references supply the actual voice.
 Load artifacts from configurable local directories. Verify manifest hashes, model
 revisions, licenses and reference access. Store private references encrypted and

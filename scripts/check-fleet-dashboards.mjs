@@ -14,7 +14,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(6000);
   const setup = await page.request.post(new URL('/api/setup', origin).href, {
-    data: { username: 'synthetic-fleet', password: 'Synthetic-Fleet-Only-2026' },
+    data: { username: 'synthetic-fleet', password: process.env.INDUS_FIXTURE_OWNER_PASSWORD || 'Synthetic-Fleet-Only-2026' },
   });
   assert.equal(setup.status(), 200, 'synthetic owner setup');
   const problems = [];
